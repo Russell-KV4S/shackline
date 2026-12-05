@@ -1,0 +1,16 @@
+[package]
+name = "shackline-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "shackline"
+path = "src/main.rs"
+
+[dependencies]
+ctrlc = "3.5.3"
+rpassword = "7.5.5"
+shackline-core = { path = "../core" }
+shackline-codec = { path = "../codec" }
+shackline-engine = { path = "../engine" }

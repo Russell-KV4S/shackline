@@ -1,0 +1,27 @@
+# Private working notes
+SHACKLINE-PROJECT-MEMORY.md
+
+# Builds and tool folders. Built programs hold ETSI's codec: never commit them.
+target/
+.cargo/
+app/build/
+app/.dart_tool/
+app/.idea/
+*.iml
+__pycache__/
+*.exe
+*.dll
+
+# ETSI's codec, speech and recordings
+etsi-codec/
+C-CODE/
+*.wav
+*.pcm
+*.ser
+*.blocks
+*.zip
+
+# Local settings and secrets
+settings.json
+.env
+*.log

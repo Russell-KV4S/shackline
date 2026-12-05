@@ -1,0 +1,84 @@
+# Shackline
+
+An independent radio-amateur client for **FreeSTAR TetraX**: talk on talkgroups, make individual calls and send text messages over the internet, with no TETRA radio.
+
+Shackline is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack. It is for licensed radio amateurs, for non-commercial use of the network.
+
+**Work in progress.** Windows only so far. There are no downloads: you build it yourself, because the speech codec belongs to ETSI (see below).
+
+## State
+
+| Feature | State |
+|---|---|
+| Talkgroups, push-to-talk, parrot | Used on TetraX |
+| Individual calls, half and full duplex | Used on TetraX from the command line; not yet from the app |
+| Text messages | Receiving and sending built; **not yet seen on TetraX** |
+| Echo cancellation | None: wear a headset in full duplex |
+| Android, Linux, macOS, iOS | Not started |
+
+## Before you build: the codec
+
+Voice uses ETSI's TETRA ACELP reference code (EN 300 395-2). It is **not** in this repository. A script downloads it from ETSI to your user folder:
+
+```powershell
+.\tools\fetch-codec.ps1
+```
+
+Permission to distribute programs containing it has not been established, so **do not share built programs**. See [SHACKLINE-CODEC-STUDY.md](SHACKLINE-CODEC-STUDY.md).
+
+## The Windows app
+
+You need Rust, Visual Studio with the C++ workload, and Flutter.
+
+```powershell
+.\tools\build-app.ps1 -Run
+```
+
+The program is built to `.shackline\app-build\build\windows\x64\runner\Release\shackline_app.exe` in your user folder.
+
+1. Enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on.
+2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop.
+3. The menu button shows or hides talkgroups and the dialler. The speech-bubble button shows or hides messages.
+4. To call a station, type its ID and press **Call** or **Full duplex call**.
+
+The password is saved only if you ask, in Windows Credential Manager. Other settings are in `%APPDATA%\Shackline\settings.json`. Use your ID on one program or radio at a time.
+
+FreeSTAR may text you a personal password on first login, so **remove it before showing anyone your messages or log**.
+
+## Command line program
+
+```powershell
+cargo run --release -p shackline-cli -- --id 1234567 --talk 9990 --minutes 15
+```
+
+`--help` lists the options. The password is asked for and not saved. Nothing is transmitted without `--talk`, `--calls` or `--call`. Test on the parrot (9990) before talking elsewhere.
+
+## Tests
+
+```powershell
+cargo test
+```
+
+```powershell
+cd app; flutter test; cd ..
+```
+
+The other tests run against a stand-in server in `tests` and need reference files made from ETSI's programs; see [SHACKLINE-PROJECT-SPEC.md](SHACKLINE-PROJECT-SPEC.md), section 9. Passing them does not show that something works on TetraX.
+
+## Layout
+
+| Folder | Content |
+|---|---|
+| `core` | Protocol, login, connection, text messages and call handling |
+| `codec` | Builds ETSI's codec from outside the project |
+| `engine` | Audio, recordings, settings; the app's C interface |
+| `cli` | The command line program |
+| `app` | The Flutter app |
+| `tests` | The stand-in server and the tests that use it |
+| `tools` | Fetch the codec, build the app, draw the icon |
+
+Documents: [specification](SHACKLINE-PROJECT-SPEC.md), [plan](SHACKLINE-PLAN.md), [codec study](SHACKLINE-CODEC-STUDY.md), [notes for AI assistants](AGENTS.md).
+
+## Licence
+
+Shackline's own code is under the [GNU General Public License, version 3](LICENSE). ETSI's codec is not part of it and is not covered by it.

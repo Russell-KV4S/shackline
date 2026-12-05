@@ -1,0 +1,310 @@
+//! The C interface the app calls. Text in both directions is JSON, as UTF-8.
+//! Every returned pointer must be given back to `tx_free`.
+
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{self, UnwindSafe};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use shackline_core::call::Phase;
+use shackline_core::text::Note;
+
+use crate::engine::{Engine, Link, Options, Snapshot};
+use crate::station::Command;
+use crate::{record, store};
+
+const SERVER: &str = "https://tetra.freestar.network";
+
+/// There is only one connection.
+static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+
+fn engine() -> MutexGuard<'static, Option<Engine>> {
+    ENGINE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn reply(f: impl FnOnce() -> Result<Value, String> + UnwindSafe) -> *mut c_char {
+    let value = panic::catch_unwind(f)
+        .unwrap_or_else(|_| Err("the program hit a fault".into()))
+        .unwrap_or_else(|e| json!({ "error": e }));
+    // JSON text never contains a zero octet.
+    CString::new(value.to_string()).unwrap_or_default().into_raw()
+}
+
+/// # Safety
+/// `text` must be null or point to a zero-terminated string.
+unsafe fn read<'a>(text: *const c_char) -> Result<&'a str, String> {
+    if text.is_null() {
+        return Err("nothing was given".into());
+    }
+    // SAFETY: as required above.
+    unsafe { CStr::from_ptr(text) }.to_str().map_err(|_| "not valid text".into())
+}
+
+#[derive(Deserialize)]
+struct Start {
+    id: u32,
+    /// Empty to use the remembered one.
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    groups: Vec<u32>,
+    #[serde(default)]
+    talk: Option<u32>,
+    #[serde(default)]
+    record: bool,
+    #[serde(default)]
+    remember: bool,
+    // The rest are for testing.
+    #[serde(default)]
+    server: Option<String>,
+    #[serde(default)]
+    silent: bool,
+    #[serde(default)]
+    send: Option<String>,
+}
+
+fn start(request: &str) -> Result<Value, String> {
+    let s: Start = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    let password = if s.password.is_empty() {
+        store::password(s.id).ok_or("a password is needed")?
+    } else {
+        s.password
+    };
+    let send = s.send.map(|path| record::read_wav(path.as_ref()).map_err(|e| format!("{path}: {e}"))).transpose()?;
+    let folder = if s.record {
+        Some(store::home().ok_or("no folder for recordings")?.join("Shackline-recordings"))
+    } else {
+        None
+    };
+    let before = store::load();
+    let settings = store::Settings { id: s.id, groups: s.groups.clone(), talk: s.talk, record: s.record, remember: s.remember, ..before.clone() };
+
+    let mut running = engine();
+    if let Some(old) = running.take() {
+        old.stop();
+    }
+    *running = Some(Engine::start(Options {
+        server: s.server.unwrap_or_else(|| SERVER.into()),
+        issi: s.id,
+        password,
+        groups: s.groups,
+        talk: s.talk,
+        record: folder,
+        play: !s.silent,
+        limit: Duration::from_secs(60),
+        send,
+        remember: s.remember,
+    })?);
+    // A password no longer to be remembered goes at once.
+    let mut warning = None;
+    if before.remember && (!s.remember || before.id != s.id) {
+        warning = store::forget_password(before.id).err();
+    }
+    if let Err(e) = store::save(&settings) {
+        warning = Some(e.to_string());
+    }
+    Ok(json!({ "ok": true, "warning": warning }))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Request {
+    /// The talk button, pressed and let go.
+    Press,
+    Release,
+    /// Start or stop talking; mute or unmute in full duplex.
+    Talk,
+    Call { id: u32, #[serde(default)] duplex: bool },
+    Answer,
+    Hangup,
+    Group { id: u32 },
+    /// A text message to a station, or with `group` to a talkgroup.
+    Text { r#ref: u32, to: u32, #[serde(default)] group: bool, text: String },
+}
+
+fn command(request: &str) -> Result<Value, String> {
+    let request: Request = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    let number = |id: u32| if (1..=0xff_ffff).contains(&id) { Ok(id) } else { Err("the number must be between 1 and 16777215".to_string()) };
+    let command = match request {
+        Request::Press => Command::Press,
+        Request::Release => Command::Release,
+        Request::Talk => Command::Talk,
+        Request::Call { id, duplex } => Command::Call { peer: number(id)?, duplex },
+        Request::Answer => Command::Answer,
+        Request::Hangup => Command::HangUp,
+        Request::Group { id } => {
+            let id = number(id)?;
+            let mut settings = store::load();
+            settings.talk = Some(id);
+            // Remembering the choice is a convenience; failing to is not worth a message.
+            let _ = store::save(&settings);
+            Command::SelectGroup(id)
+        }
+        Request::Text { r#ref, to, group, text } => Command::Text { id: r#ref, to: number(to)?, group, text },
+    };
+    engine().as_ref().ok_or("not connected")?.command(command);
+    Ok(json!({ "ok": true }))
+}
+
+/// Only what is given is changed.
+#[derive(Deserialize)]
+struct Preferences {
+    latch: Option<bool>,
+    callsign: Option<String>,
+    hide_menu: Option<bool>,
+    messages: Option<bool>,
+}
+
+fn callsign(text: &str) -> Result<String, String> {
+    let call = text.trim().to_ascii_uppercase();
+    if call.len() <= 12 && call.chars().all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '-') {
+        Ok(call)
+    } else {
+        Err("a callsign is up to 12 letters and numbers".into())
+    }
+}
+
+fn prefer(request: &str) -> Result<Value, String> {
+    let p: Preferences = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    let mut settings = store::load();
+    if let Some(latch) = p.latch {
+        settings.latch = latch;
+    }
+    if let Some(call) = p.callsign {
+        settings.callsign = callsign(&call)?;
+    }
+    if let Some(hide) = p.hide_menu {
+        settings.hide_menu = hide;
+    }
+    if let Some(open) = p.messages {
+        settings.messages = open;
+    }
+    store::save(&settings).map_err(|e| e.to_string())?;
+    Ok(json!({ "ok": true }))
+}
+
+fn phase(p: Phase) -> &'static str {
+    match p {
+        Phase::Idle => "idle",
+        Phase::Calling => "calling",
+        Phase::Ringing => "ringing",
+        Phase::Incoming => "incoming",
+        Phase::Answering => "answering",
+        Phase::Connected => "connected",
+    }
+}
+
+fn note(n: &Note) -> Value {
+    match n {
+        Note::Received { from, to, group, text } => json!({ "kind": "received", "from": from, "to": to, "group": group, "text": text }),
+        Note::Sent { id } => json!({ "kind": "sent", "ref": id }),
+        Note::Delivered { id } => json!({ "kind": "delivered", "ref": id }),
+        Note::Failed { id, why } => json!({ "kind": "failed", "ref": id, "why": why }),
+    }
+}
+
+fn describe(s: Snapshot) -> Value {
+    let status = s.status;
+    json!({
+        "running": s.link != Link::Stopped,
+        "link": match s.link { Link::Connecting => "connecting", Link::Online => "online", Link::Stopped => "stopped" },
+        "error": s.error,
+        "log": s.log,
+        "texts": s.texts.iter().map(note).collect::<Vec<_>>(),
+        "talk_group": status.talk_group,
+        "transmitting": status.transmitting,
+        "muted": status.muted,
+        "heard": status.heard.map(|(group, source, private)| json!({ "group": group, "source": source, "private": private })),
+        "call": {
+            "phase": phase(status.call.phase),
+            "peer": status.call.peer,
+            "duplex": status.call.duplex,
+            "theirs": status.call.theirs,
+        },
+    })
+}
+
+/// The saved settings, and whether a password is remembered.
+#[unsafe(no_mangle)]
+pub extern "C" fn tx_load() -> *mut c_char {
+    reply(|| {
+        let s = store::load();
+        let has_password = s.remember && store::password(s.id).is_some();
+        let mut value = serde_json::to_value(&s).map_err(|e| e.to_string())?;
+        value["has_password"] = has_password.into();
+        Ok(value)
+    })
+}
+
+/// Connects, replacing any earlier connection.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_start(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || start(request?))
+}
+
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_command(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || command(request?))
+}
+
+/// Saves how the user likes things, connected or not.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_prefer(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || prefer(request?))
+}
+
+/// The state of the connection, and new messages.
+#[unsafe(no_mangle)]
+pub extern "C" fn tx_poll() -> *mut c_char {
+    reply(|| Ok(describe(engine().as_ref().map(Engine::poll).unwrap_or(Snapshot { link: Link::Stopped, ..Snapshot::default() }))))
+}
+
+/// Hangs up, logs off and closes.
+#[unsafe(no_mangle)]
+pub extern "C" fn tx_stop() -> *mut c_char {
+    reply(|| {
+        let old = engine().take();
+        if let Some(old) = old {
+            old.stop();
+        }
+        Ok(json!({ "ok": true }))
+    })
+}
+
+/// Removes the remembered password.
+#[unsafe(no_mangle)]
+pub extern "C" fn tx_forget() -> *mut c_char {
+    reply(|| {
+        let mut settings = store::load();
+        store::forget_password(settings.id)?;
+        settings.remember = false;
+        store::save(&settings).map_err(|e| e.to_string())?;
+        Ok(json!({ "ok": true }))
+    })
+}
+
+/// # Safety
+/// `text` must be a pointer returned by one of the functions above, not yet freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_free(text: *mut c_char) {
+    if !text.is_null() {
+        // SAFETY: as required above.
+        drop(unsafe { CString::from_raw(text) });
+    }
+}

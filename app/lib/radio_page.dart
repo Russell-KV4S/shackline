@@ -1,0 +1,745 @@
+import 'package:flutter/gestures.dart' show kPrimaryButton;
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'main.dart';
+import 'messages.dart';
+import 'session.dart';
+import 'settings.dart';
+import 'theme.dart';
+
+/// The screen used while connected.
+class RadioPage extends StatefulWidget {
+  const RadioPage(this.session, {super.key});
+
+  final Session session;
+
+  @override
+  State<RadioPage> createState() => _RadioPageState();
+}
+
+class _RadioPageState extends State<RadioPage> {
+  static const _menuWidth = 232.0;
+  static const _messagesWidth = 320.0;
+  /// Narrower than this, the side menu covers the screen instead of sharing it.
+  static const _menuDocks = 820.0;
+  /// The least the middle of the screen is squeezed to.
+  static const _middle = 460.0;
+
+  final _number = TextEditingController();
+  final _compose = Compose();
+  bool _showLog = false;
+
+  /// The menu, opened over a narrow window.
+  bool _menuOver = false;
+
+  Session get session => widget.session;
+
+  @override
+  void dispose() {
+    _number.dispose();
+    _compose.dispose();
+    super.dispose();
+  }
+
+  /// The space bar is a talk button, except while typing.
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.space) return KeyEventResult.ignored;
+    if (event is KeyUpEvent) {
+      session.talkUp();
+      return KeyEventResult.handled;
+    }
+    final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
+    if (typing) return KeyEventResult.ignored;
+    if (event is KeyDownEvent && !session.call.duplex) session.talkDown();
+    return KeyEventResult.handled;
+  }
+
+  void _dial(bool duplex) {
+    final peer = int.tryParse(_number.text);
+    if (peer == null || peer < 1 || peer > 0xffffff) return;
+    // Take the focus from the number, so that the space bar talks again.
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _menuOver = false);
+    session.dial(peer, duplex: duplex);
+  }
+
+  Future<void> _addGroup() async {
+    final text = await showDialog<String>(context: context, builder: (_) => const _AddGroup());
+    final added = parseGroups(text ?? '');
+    if (added == null || added.isEmpty) return;
+    session.setGroups([...session.groups, ...added], talk: added.first);
+  }
+
+  /// Leaving restarts the connection, so a stray click should not do it.
+  Future<void> _leave(int group) async {
+    session.release();
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Leave talkgroup $group?'),
+        content: const Text('The connection restarts without it.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Stay')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Leave')),
+        ],
+      ),
+    );
+    if (sure == true && mounted && _changeable) session.setGroups([...session.groups]..remove(group));
+  }
+
+  bool get _docks => MediaQuery.sizeOf(context).width >= _menuDocks;
+  bool get _menuShown => _docks ? session.menuOpen : _menuOver;
+
+  /// Whether the message panel has room beside the rest.
+  bool get _messagesDock => MediaQuery.sizeOf(context).width - (_docks && session.menuOpen ? _menuWidth : 0) - _messagesWidth >= _middle;
+
+  void _showMenu(bool show) {
+    if (_docks) {
+      session.setMenuOpen(show);
+    } else {
+      if (show && session.messagesOpen) session.setMessagesOpen(false);
+      setState(() => _menuOver = show);
+    }
+  }
+
+  void _showMessages(bool show) {
+    if (show) setState(() => _menuOver = false);
+    session.setMessagesOpen(show);
+  }
+
+  /// Puts a station from the list in the number box, bringing the box into view.
+  /// It does not call.
+  void _pick(int station) {
+    _number.text = '$station';
+    if (session.messagesOpen) _compose.address(station, group: false);
+    if (!_menuShown) _showMenu(true);
+  }
+
+  void _writeTo(int station) {
+    _compose.address(station, group: false);
+    _showMessages(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final menuDocked = _docks && session.menuOpen;
+    final menuOver = !_docks && _menuOver;
+    final messagesDocked = session.messagesOpen && _messagesDock;
+    final messagesOver = session.messagesOpen && !_messagesDock;
+    final width = MediaQuery.sizeOf(context).width;
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _key,
+      child: Scaffold(
+        appBar: TopBar(
+          id: session.id,
+          callsign: session.callsign,
+          leading: IconButton(
+            icon: const Icon(Icons.menu),
+            color: Palette.page,
+            tooltip: _menuShown ? 'Hide menu' : 'Show menu',
+            onPressed: () => _showMenu(!_menuShown),
+          ),
+          trailing: [
+            Semantics(
+              label: session.online ? 'Online' : 'Connecting',
+              child: Icon(Icons.circle, size: 9, color: session.online ? Palette.green : Palette.orange),
+            ),
+            if (width >= 520) ...[
+              const SizedBox(width: 8),
+              ExcludeSemantics(child: Text(session.online ? 'Online' : 'Connecting', style: const TextStyle(color: Palette.page))),
+            ],
+            const SizedBox(width: 12),
+            IconButton(
+              icon: Badge(
+                isLabelVisible: session.unread > 0,
+                label: Text('${session.unread}'),
+                backgroundColor: Palette.orange,
+                textColor: Palette.text,
+                child: Icon(session.messagesOpen ? Icons.chat_bubble : Icons.chat_bubble_outline, size: 20),
+              ),
+              color: Palette.page,
+              tooltip: session.messagesOpen ? 'Hide messages' : 'Show messages',
+              onPressed: () => _showMessages(!session.messagesOpen),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (menuDocked) SizedBox(width: _menuWidth, child: _menu()),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _Banner(session),
+                          Expanded(child: _record()),
+                          _talkBar(width >= _menuDocks ? 24 : 12),
+                        ],
+                      ),
+                    ),
+                    if (messagesDocked) SizedBox(width: _messagesWidth, child: _messagePanel()),
+                  ],
+                ),
+              ),
+              if (menuOver || messagesOver)
+                Positioned.fill(
+                  child: GestureDetector(
+                    onTap: () => menuOver ? _showMenu(false) : _showMessages(false),
+                    child: const ColoredBox(color: Color(0x66000000)),
+                  ),
+                ),
+              if (menuOver) Positioned(left: 0, top: 0, bottom: 0, width: _menuWidth, child: _menu()),
+              if (messagesOver) Positioned(right: 0, top: 0, bottom: 0, width: width < _messagesWidth ? width : _messagesWidth, child: _messagePanel()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _messagePanel() => MessagePanel(session, _compose, onClose: () => _showMessages(false));
+
+  /// Logging in again would end a call or cut a transmission short.
+  bool get _changeable => session.call.phase == Phase.idle && !session.transmitting;
+
+  bool get _free => session.online && session.call.phase == Phase.idle;
+
+  /// Talkgroups and the dialler, with the settings at the bottom.
+  Widget _menu() {
+    return Material(
+      color: Palette.side,
+      child: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: const BoxDecoration(border: Border(right: BorderSide(color: Palette.rule))),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Padding(padding: EdgeInsets.fromLTRB(16, 14, 16, 8), child: Text('Talkgroups', style: TextStyle(fontWeight: FontWeight.w700))),
+                        if (session.groups.isEmpty)
+                          const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('None joined. Add one to talk to a group.', style: TextStyle(color: Palette.soft, fontSize: 13))),
+                        for (final g in session.groups) _groupRow(g),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: TextButton(onPressed: _changeable ? _addGroup : null, child: const Text('Add talkgroup')),
+                          ),
+                        ),
+                        const Spacer(),
+                        const Divider(height: 1, color: Palette.rule),
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            spacing: 8,
+                            children: [
+                              const Text('Call a station', style: TextStyle(fontWeight: FontWeight.w700)),
+                              _numberField(),
+                              _callButton(),
+                              _duplexButton('Full duplex call'),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Palette.edge),
+            _footer(Icons.settings_outlined, 'Settings', () {
+              setState(() => _menuOver = false);
+              openSettings(context, session);
+            }),
+            _footer(Icons.logout, 'Disconnect', session.disconnect),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _footer(IconData icon, String label, VoidCallback act) => InkWell(
+        onTap: act,
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            spacing: 12,
+            children: [
+              const SizedBox(width: 4),
+              Icon(icon, size: 19, color: Palette.soft),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      );
+
+  Widget _groupRow(int g) {
+    final chosen = g == session.talkGroup;
+    final colour = chosen ? Palette.page : Palette.text;
+    return Material(
+      color: chosen ? Palette.blue : Colors.transparent,
+      shape: const Border(bottom: BorderSide(color: Palette.rule)),
+      child: InkWell(
+        onTap: () {
+          session.selectGroup(g);
+          setState(() => _menuOver = false);
+        },
+        child: Semantics(
+          selected: chosen,
+          child: SizedBox(
+            height: 48,
+            child: Row(
+              children: [
+                const SizedBox(width: 16),
+                Text('$g', style: mono.copyWith(fontSize: 16, color: colour, fontWeight: chosen ? FontWeight.w700 : FontWeight.w400)),
+                Expanded(
+                  child: Text(
+                    chosen ? 'Transmit' : (g == 9990 ? 'Parrot' : ''),
+                    textAlign: TextAlign.right,
+                    style: TextStyle(color: chosen ? Palette.page : Palette.soft, fontSize: 13, fontWeight: chosen ? FontWeight.w600 : FontWeight.w400),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close, size: 16),
+                  color: chosen ? Palette.page : Palette.soft,
+                  tooltip: 'Leave talkgroup $g',
+                  onPressed: _changeable ? () => _leave(g) : null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _numberField() => TextField(
+        key: const Key('number'),
+        controller: _number,
+        style: mono.copyWith(fontSize: 16),
+        decoration: boxed('ID number'),
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
+        onSubmitted: (_) {
+          if (_free) _dial(false);
+        },
+        onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+      );
+
+  Widget _callButton() => FilledButton(
+        style: FilledButton.styleFrom(backgroundColor: Palette.text),
+        onPressed: _free ? () => _dial(false) : null,
+        child: const Text('Call'),
+      );
+
+  Widget _duplexButton(String label) => OutlinedButton(
+        style: OutlinedButton.styleFrom(backgroundColor: Palette.page),
+        onPressed: _free ? () => _dial(true) : null,
+        child: Text(label),
+      );
+
+  /// Who has been heard, or what the engine has said.
+  Widget _record() {
+    Widget tab(String label, bool log) {
+      final on = _showLog == log;
+      return DecoratedBox(
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: on ? Palette.text : Colors.transparent, width: 2))),
+        child: TextButton(
+          style: TextButton.styleFrom(foregroundColor: on ? Palette.text : Palette.soft),
+          onPressed: () => setState(() => _showLog = log),
+          child: Text(label),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 16, 0),
+          child: Row(
+            children: [
+              Expanded(child: Text(_showLog ? 'Log' : 'Last heard', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+              tab('Stations', false),
+              tab('Log', true),
+            ],
+          ),
+        ),
+        Expanded(child: _showLog ? _Log(session.log) : _History(session, onPick: _pick, onWrite: _writeTo)),
+      ],
+    );
+  }
+
+  Widget _talkBar(double side) => Container(
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: Palette.rule))),
+        padding: EdgeInsets.fromLTRB(side, 12, side, 16),
+        child: _TalkButton(session),
+      );
+}
+
+/// What is happening now: who is speaking, or the state of an individual call.
+class _Banner extends StatelessWidget {
+  const _Banner(this.session);
+
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final call = session.call;
+    final heard = session.heard;
+    final onAir = session.transmitting && !(call.duplex && session.muted);
+    if (call.phase != Phase.idle) return _inCall(call, onAir);
+    if (!session.online) return _frame(Palette.amber, Palette.amberWash, 'Offline', 'Not connected yet', 'The log gives the reason', '');
+    if (session.transmitting) {
+      return _frame(Palette.red, Palette.redWash, 'Transmitting', 'TG ${session.talkGroup}', 'You are on the air', 'Group call');
+    }
+    if (heard != null) {
+      return _frame(
+        Palette.blue,
+        Palette.blueWash,
+        'Receiving',
+        '${heard.source}',
+        heard.private ? 'Individual call' : 'Talkgroup ${heard.group}',
+        heard.private ? 'To you' : 'Group call',
+      );
+    }
+    return _frame(Palette.soft, Palette.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', 'Selected to transmit');
+  }
+
+  Widget _tag(Color colour, String text) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(color: colour, borderRadius: BorderRadius.circular(3)),
+        child: Text(text, style: const TextStyle(color: Palette.page, fontWeight: FontWeight.w700)),
+      );
+
+  Widget _box(Color colour, Color wash, Widget child) => Container(
+        constraints: const BoxConstraints(minHeight: 128),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+        decoration: BoxDecoration(color: wash, border: Border(bottom: BorderSide(color: colour, width: 3))),
+        alignment: Alignment.centerLeft,
+        child: child,
+      );
+
+  Widget _frame(Color colour, Color wash, String state, String big, String right, String under) {
+    final number = int.tryParse(big) != null || big.startsWith('TG ');
+    final main = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text(big, style: number ? mono.copyWith(fontSize: 52, fontWeight: FontWeight.w700) : const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
+    );
+    Widget detail(CrossAxisAlignment side) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: side,
+          children: [
+            Text(right, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            Text(under, style: const TextStyle(color: Palette.soft)),
+          ],
+        );
+    return _box(
+      colour,
+      wash,
+      LayoutBuilder(
+        // Where there is no room beside the number, the detail goes under it.
+        builder: (context, size) => size.maxWidth < 520
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 4,
+                children: [_tag(colour, state), main, detail(CrossAxisAlignment.start)],
+              )
+            : Row(
+                children: [
+                  _tag(colour, state),
+                  const SizedBox(width: 24),
+                  Expanded(child: main),
+                  const SizedBox(width: 16),
+                  detail(CrossAxisAlignment.end),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _inCall(CallState call, bool onAir) {
+    final incoming = call.phase == Phase.incoming;
+    final live = onAir && call.phase == Phase.connected;
+    final colour = incoming ? Palette.amber : (live ? Palette.red : Palette.blue);
+    final wash = incoming ? Palette.amberWash : (live ? Palette.redWash : Palette.blueWash);
+    final title = switch (call.phase) {
+      Phase.calling => 'Calling ${call.peer}',
+      Phase.ringing => '${call.peer} is ringing',
+      Phase.incoming => 'Incoming call from ${call.peer}',
+      Phase.answering => 'Answering ${call.peer}',
+      _ => 'In a call with ${call.peer}',
+    };
+    final note = switch (call.phase) {
+      Phase.incoming when call.duplex => 'Full duplex: answering opens your microphone for the whole call. Use a headset.',
+      Phase.connected when call.duplex => session.muted ? 'Your microphone is muted.' : 'YOUR MICROPHONE IS LIVE. Use a headset.',
+      Phase.connected when session.transmitting => 'You have the turn.',
+      Phase.connected when call.theirs => 'They have the turn.',
+      Phase.connected => '${session.latch ? 'Press the talk button to speak, and again to finish.' : 'Hold the talk button to speak.'} The call can end after about 5 seconds with nobody talking.',
+      _ => '',
+    };
+    return _box(
+      colour,
+      wash,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Row(
+            spacing: 12,
+            children: [
+              _tag(colour, call.duplex ? 'Full duplex' : 'Half duplex'),
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
+            ],
+          ),
+          if (note.isNotEmpty) Text(note),
+          Row(
+            spacing: 8,
+            children: [
+              if (incoming) FilledButton(onPressed: session.answer, child: const Text('Answer')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Palette.red),
+                onPressed: session.hangUp,
+                child: Text(incoming ? 'Reject' : 'Hang up'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _clockTime(DateTime t) => '${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'.padLeft(2, '0')}';
+
+String _length(Over o) {
+  final end = o.end;
+  if (end == null) return 'now';
+  final seconds = end.difference(o.start).inSeconds;
+  return '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
+}
+
+/// The overs heard and sent, newest first.
+class _History extends StatelessWidget {
+  const _History(this.session, {required this.onPick, required this.onWrite});
+
+  final Session session;
+  final void Function(int station) onPick;
+  final void Function(int station) onWrite;
+
+  static Widget _cells(Widget time, Widget station, Widget to, Widget length, [Widget? write]) => Row(
+        children: [
+          SizedBox(width: 64, child: time),
+          Expanded(flex: 5, child: station),
+          Expanded(flex: 4, child: to),
+          SizedBox(width: 56, child: Align(alignment: Alignment.centerRight, child: length)),
+          SizedBox(width: 44, height: 32, child: write),
+        ],
+      );
+
+  static Widget _text(String text, TextStyle style) => Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+
+  @override
+  Widget build(BuildContext context) {
+    final overs = session.history;
+    if (overs.isEmpty) {
+      return const Padding(padding: EdgeInsets.fromLTRB(24, 16, 24, 0), child: Text('Nobody heard yet.', style: TextStyle(color: Palette.soft)));
+    }
+    const heading = TextStyle(color: Palette.soft, fontWeight: FontWeight.w600);
+    final plain = mono.copyWith(fontSize: 14);
+    return Column(
+      children: [
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 24),
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Palette.edge))),
+          child: _cells(_text('Time', heading), _text('Station', heading), _text('To', heading), _text('Length', heading)),
+        ),
+        Expanded(
+          child: ListView.builder(
+            itemCount: overs.length,
+            itemBuilder: (context, i) {
+              final o = overs[i];
+              // The other station in this over, if there is one to call.
+              final other = !o.mine ? o.source : (o.private ? o.group : null);
+              final to = !o.private ? 'TG ${o.group}' : (o.mine ? '${o.group}' : 'You');
+              return Material(
+                color: o.end == null ? Palette.blueWash : Colors.transparent,
+                child: InkWell(
+                  onTap: other == null ? null : () => onPick(other),
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 24),
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Palette.rule))),
+                    child: _cells(
+                      _text(_clockTime(o.start), plain),
+                      _text(o.mine ? '${o.source} (you)' : '${o.source}', o.mine ? plain.copyWith(color: Palette.soft) : plain.copyWith(fontWeight: FontWeight.w700)),
+                      _text(to, plain),
+                      _text(_length(o), plain),
+                      other == null
+                          ? null
+                          : IconButton(
+                              padding: EdgeInsets.zero,
+                              icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                              color: Palette.soft,
+                              tooltip: 'Message $other',
+                              onPressed: () => onWrite(other),
+                            ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Held to talk, or latched if the user prefers; in full duplex, pressed to mute and unmute.
+/// Dark when ready: red means the microphone is on the air.
+class _TalkButton extends StatelessWidget {
+  const _TalkButton(this.session);
+
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final call = session.call;
+    final duplex = call.phase == Phase.connected && call.duplex;
+    final enabled = session.online &&
+        switch (call.phase) {
+          Phase.idle => session.talkGroup != null,
+          Phase.connected => !call.theirs,
+          _ => false,
+        };
+    final live = session.transmitting && !(duplex && session.muted);
+    final label = !enabled
+        ? (call.phase == Phase.connected ? 'They are talking' : 'Cannot talk now')
+        : duplex
+            ? (session.muted ? 'Muted: press to unmute' : 'Live: press to mute')
+            : live
+                ? (session.latch ? 'TRANSMITTING: press to stop' : 'TRANSMITTING')
+                : '${session.latch ? 'Press' : 'Hold'} to talk ${call.phase == Phase.connected ? 'to ${call.peer}' : 'on TG ${session.talkGroup}'}';
+    final background = live ? Palette.red : (enabled ? Palette.text : Palette.rule);
+    final foreground = live || enabled ? Palette.page : Palette.soft;
+    return Semantics(
+      button: true,
+      label: label,
+      child: Listener(
+        key: const Key('talk'),
+        onPointerDown: (e) {
+          if (!enabled || e.buttons != kPrimaryButton) return;
+          duplex ? session.toggleMute() : session.talkDown();
+        },
+        // Let go even if the button has changed meanwhile.
+        onPointerUp: (_) => session.talkUp(),
+        onPointerCancel: (_) => session.talkUp(),
+        child: MouseRegion(
+          cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+          child: Container(
+            height: 76,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(4)),
+            child: ExcludeSemantics(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 14,
+                  children: [
+                    Icon(live ? Icons.mic : (duplex ? Icons.mic_off : Icons.mic_none), color: foreground),
+                    Text(label, style: TextStyle(color: foreground, fontSize: 22, fontWeight: FontWeight.w700)),
+                    if (enabled && !duplex)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                        decoration: BoxDecoration(border: Border.all(color: foreground), borderRadius: BorderRadius.circular(3)),
+                        child: Text('Space', style: TextStyle(color: foreground, fontSize: 13)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// What the engine has reported, newest at the bottom.
+class _Log extends StatelessWidget {
+  const _Log(this.lines);
+
+  final List<String> lines;
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectionArea(
+      child: ListView.builder(
+        reverse: true,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+        itemCount: lines.length,
+        itemBuilder: (context, i) => Text(lines[lines.length - 1 - i], style: mono.copyWith(fontSize: 13)),
+      ),
+    );
+  }
+}
+
+class _AddGroup extends StatefulWidget {
+  const _AddGroup();
+
+  @override
+  State<_AddGroup> createState() => _AddGroupState();
+}
+
+class _AddGroupState extends State<_AddGroup> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _done() => Navigator.pop(context, _text.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Join a talkgroup'),
+      content: TextField(
+        controller: _text,
+        autofocus: true,
+        decoration: boxed('Talkgroup number', helper: 'The connection restarts to join it'),
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
+        onSubmitted: (_) => _done(),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: _done, child: const Text('Join')),
+      ],
+    );
+  }
+}

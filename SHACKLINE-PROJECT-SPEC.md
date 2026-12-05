@@ -1,0 +1,228 @@
+# Shackline: project specification (what is built)
+
+Shackline is an independent client that works with FreeSTAR TetraX. It was called "TetraX client" until 4 December 2026; "TetraX" below means the network. Not affiliated with FreeSTAR, TetraX or TetraPack. Own code: GPL-3.0.
+
+Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), stage 3 (transmitting) stage 4 (half duplex individual calls) stage 5 (full duplex, without echo cancellation) and the Windows part of stage 6 (app). The plan is in [SHACKLINE-PLAN.md](SHACKLINE-PLAN.md), the codec study in [SHACKLINE-CODEC-STUDY.md](SHACKLINE-CODEC-STUDY.md), run instructions in [README.md](README.md).
+
+## 1. Status
+
+| Item | Built | Tested on this PC | Seen against TetraX |
+|---|---|---|---|
+| Login, certificate check, WebSocket, registration | yes | yes | yes, 3 December |
+| 30-minute session | yes | not applicable | yes: 1798 of 1800 s |
+| Clean stop (time limit and Ctrl+C) | yes | time limit | yes, both |
+| Joining a talkgroup and receiving calls | yes | yes | yes: group 91, 4 December |
+| Reconnect after a lost or silent link | yes | yes | **no** |
+| Text messages: receive, show and acknowledge | yes | yes | **no** (none received) |
+| Text messages: send, delivery state (section 7a) | yes | yes, against the stand-in server | **no** |
+| Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
+| Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
+| Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
+| Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
+| Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
+| Individual calls, full duplex | yes, headset only: no echo cancellation | yes, against the stand-in server | yes: user reports audio both ways on 4 December |
+
+| Windows app (Flutter) | yes | yes: engine interface and screens tested; the built app starts and shows its login screen | yes on 4 December: the user reports it connected, the parrot sounded good, and a talkgroup QSO sounded good. Individual calls from the app not yet reported |
+
+Platforms: Windows x64 only so far.
+
+## 2. Parts
+
+| Folder | Content |
+|---|---|
+| `core` (`shackline-core`) | `proto` messages, `client` login and connection, `sds` text, `voice` call reception, `call` individual calls, `transmit` push-to-talk. No interface or audio device code |
+| `codec` (`shackline-codec`) | ETSI speech coder and decoder behind the `SpeechEncoder` and `SpeechDecoder` traits |
+| `engine` (`shackline-engine`) | `audio` playback and microphone, `record` WAV files, `station` ties calls to them and acts on commands, `engine` runs a connection on its own thread, `store` settings and password, `ffi` the C interface |
+| `cli` (`shackline`) | Command line program |
+| `app` | Flutter interface (section 11); `tools/build-app.ps1` builds it outside the project |
+| `tools/fetch-codec.ps1` | Places ETSI's source outside the project |
+| `tests` | Stand-in server (`mock_server.py`) and the tests that use it |
+| `codec-test` | Stage 0 codec experiments and audio samples |
+
+## 3. Server and login
+
+- Default `https://tetra.freestar.network` (port 443). Plain HTTP is accepted only for this computer.
+- `GET /brew/` with `User-Agent: shackline-terminal/<version>`, `X-Brew-Version: 1`, `X-Brew-Mode: Terminal`.
+- HTTP Digest. Username is the 7-digit DMR ID. TetraX's realm is `TetraX`.
+- The 200 reply body is the WebSocket path. Redirects are not followed.
+- WebSocket upgrade asks for subprotocol `brew`; if the server does not echo it, the next attempt omits it. TetraX accepted it.
+- Certificates are checked against the system's trusted roots. No system proxy is used.
+- The password is typed at each start and kept in memory only. (The finished app is to use the system's secure store.)
+
+## 4. Connection
+
+- After connecting: register (`f0 01`), then affiliate (`f0 08`) if groups were given.
+- The socket does not block; the program pauses 10 ms when there is nothing to read.
+- Ping every 15 s; the link is dead after 45 s with nothing received.
+- Retries wait 2 s, doubling to 60 s; reset after a session of over a minute. Login rejection and refusals stop the program.
+- On stop: deregister (`f0 00`) and close.
+
+## 5. Messages
+
+Two octets (class, type), then little-endian fields. Offsets are from the start of the message.
+
+| Message | Layout used | Handling |
+|---|---|---|
+| Subscriber `f0` | ISSI at 2, time at 6, fraction at 14, groups from 18 | Sent; shown if received; a deregistration of our own ID raises a warning |
+| Group transmit `f1 02` | call id 2 to 17, source 18, group 22, priority 26, access 27, service 28 | Starts a call; sent with the last three zero, 30 octets |
+| Group idle, reject, release `f1 03/06/0a` | call id, cause 18 | Ends a call; group idle sent with cause 0 |
+| Setup, connect request `f1 04/08` | source 18, destination 22, number 26 to 57, then priority 58, service, mode, duplex 61, method, communication, grant, permission, time-out, ownership, queued 68 | See individual calls. Set-up is sent as 103 octets (empty mnemonic) with all fields zero except method 1. Connect request is sent as 69 octets: source the calling station, destination ourselves, priority, duplex and method copied from the set-up. Number empty |
+| Setup accept, alerting `f1 05/07` | nothing further | Accept then alerting sent when we are called (no alerting if the set-up's method is 0); either one received means the other end is ringing |
+| Connect confirm `f1 09` | grant 18, permission 19 | Sent with grant 1, permission 0 |
+| Transmit granted, idle `f1 0c/0d` | grant 18, permission 19 | Sent as 0, 0 to take the turn and 1, 0 to give it up |
+| Short transfer `f1 0b` | source 18, destination 22 | Remembered for the text that follows |
+| Voice `f2 00` | call id, bit length 18, data from 20 | Decoded; sent as 288 bits |
+| Text `f2 01` | as above | Shown; report `f2 02` with status 0 sent back. See section 7a |
+| Error `f3`, service `f4` | data from 2; service is NUL-ended JSON | Shown |
+| Anything else | | Shown as raw octets |
+
+Sources: the [Brew specification](https://wiki.tetrapack.online/tetra/specifications/brew/) and [brew-server](https://github.com/ysamouhos/brew-server). Control characters in text from the network are replaced before display.
+
+## 6. Voice
+
+- A voice block is 36 octets: control octet, two 137-bit speech frames packed most significant bit first, 6 padding bits. 60 ms, 480 samples at 8 kHz.
+- Control octet: top bit ignored; C1 to C5 follow (TS 100 392-3-6 clause 7.5). A frame that is stolen or marked bad is decoded as bad.
+- One call is followed at a time. A new transmission on the same group replaces the current one. Another group is ignored while the current call has had voice in the last 3 s.
+- A call ends on idle or release, on replacement, after 15 s without voice, on disconnect, or at ten minutes. Late voice for a recently announced call reopens it.
+- The decoder is reset at the start of each call.
+- Playback: resampled to the device rate; starts after 240 ms is queued (or the call ends); never more than 3 s behind.
+- Recordings: `<date>-<time>-g<group>-<source>.wav` (16-bit mono, 8 kHz) and a `.blocks` file holding, per block, milliseconds since the call started (u32, little-endian) and the 36 octets. Default folder `Shackline-recordings` in the user folder.
+- After each call the program reports audio length, arrival span, longest gap, delay before the end, control octets seen and unusable frames.
+
+### Transmitting
+
+- Only with `--talk`; Enter starts and stops. The microphone is open only while transmitting.
+- Sends group transmit with a new random call identifier, one voice block per 60 ms (control octet and padding zero, as in traffic received from TetraX), then group idle. The last part block is padded with silence.
+- Stops by itself at the time-out (default 60 s), or without sending more if the server ends our call or announces another station on the group.
+- Will not start while another station has had voice on the group in the last 3 s. Speaker output is muted while transmitting.
+- Closing the program sends group idle first. As with brew-server, the one live transmission showed no grant or acknowledgement from TetraX to the talker.
+- Gaps in captured audio reported by the system are counted and shown after the transmission.
+
+## 7. Individual calls
+
+Only with `--calls` or `--call <ID>`. Otherwise a set-up request is shown and nothing is sent back.
+
+| Typed, then Enter | Effect |
+|---|---|
+| `c <ID>` | Call a station |
+| `d <ID>` | Call a station in full duplex |
+| `a` | Answer |
+| `h` | Hang up, give up, or reject |
+| nothing | Half duplex: start or stop talking. Full duplex: mute or unmute |
+
+| Step | We are calling | We are called |
+|---|---|---|
+| 1 | send set-up `04` | receive set-up addressed to our ID |
+| 2 | receive accept `05` or alerting `07` | send accept `05`, then alerting `07` unless the method is 0; ring here either way |
+| 3 | receive connect request `08` | on `a`, send connect request `08` |
+| 4 | send connect confirm `09`: connected | receive confirm `09` (or the first turn or voice): connected |
+
+- A turn: send `0c`, voice blocks under the call's identifier, then `0d`. Nothing is sent until the user presses Enter, including after answering.
+- While the other side has the turn we may not talk. It ends on `0d`, or after 5 s without a grant or voice.
+- A received `0c` is read by its grant octet: 3, the other side has the turn (we stop if talking); 1 or 2, our turn is refused (we stop); 0, the answer to our own request if we are talking, otherwise the other side taking the turn (as brew-server relays it).
+- If voice shows that both started at once, the caller keeps the turn and the called station stops.
+- Ringing lasts 60 s each way. After answering we wait 15 s for the confirmation. brew-server has no ringing time-out of its own.
+- Reject `06` and release `0a` carry a cause. We send 1 hung up, 2 busy (a second caller), 11 rejected, 13 timed out.
+- During a call, group transmissions are neither played nor recorded. One still running when the call ends is picked up again.
+- Each turn heard is saved as `<date>-<time>-private-<ID>.wav`. The transmit time-out applies to each turn.
+- Closing the program releases the turn and the call before deregistering.
+
+What we send to take and give up the turn follows brew-server's parrot; TetraX accepted it. What a radio or Z3DMR sends is not known.
+
+### Full duplex
+
+- Started with `d <ID>` or `--call <ID> --duplex` (set-up with duplex 1, method 1), or by answering a full duplex set-up. If the answer to our call does not say duplex, the call runs as half duplex.
+- As caller we confirm with grant 0, permission 0.
+- From connection until release both sides send voice blocks under the call's identifier. No `0c` or `0d` is sent, and any received is ignored.
+- The microphone opens at connection, never while ringing. Enter mutes: the microphone is closed and silence is sent. If a microphone cannot be opened, silence is sent.
+- The speaker stays on while sending. There is **no echo cancellation**: use a headset.
+- Playback keeps at most 600 ms waiting.
+- We release (cause 13) if no voice block arrives for 30 s, or after 10 minutes. The transmit time-out does not apply.
+- What the other side says is recorded as for other calls.
+- The layout and behaviour follow TetraTerminal and brew-server. On 4 December the user reported that a full duplex call on TetraX carried audio both ways and worked better than half duplex. No output was captured, so the direction of the call and the message values are not recorded.
+
+## 7a. Text messages
+
+- Sending: short transfer `f1 0b` (call id, source 18, destination 22, 32 zero octets: 58 octets), then `f2 01` with the same call id.
+- Data (SDS-TL): `82`, flags (`04` asks for a delivery report), message reference, coding (`01` Latin-1 where every character fits, else `1a` UCS-2), text. At most 160 characters, or 80 in UCS-2.
+- To a talkgroup the destination is the group number and no report is asked for. Whether TetraX passes talkgroup texts on is not known.
+- A report from the other station is `82 10 <status> <reference>`: status below `20` is shown as delivered. A `f2 02` with status 0 under our call id is also taken as delivered.
+- A text sent to our own ID that asks for a report gets one back automatically. Our own talkgroup texts sent back to us are ignored.
+- Sources: the Brew specification, `brew-server` and TetraTerminal's code, read on 4 December 2026. **Nothing here has been seen against TetraX.**
+
+## 8. Codec build
+
+- Source: ETSI's `C-CODE`, expected in `.shackline\etsi-codec\C-CODE` in the user folder, or `SHACKLINE_CODEC_DIR`. Not part of this project.
+- The build works on copies: lower case file names, `Word32` changed from `long` to `int`, short global names (such as `round`) renamed so they cannot replace C library functions.
+- Reference state is global: one encoder and one decoder per program, and their calls take turns under one lock.
+- The two variables both sides declare are defined once in the build copy, and `shim.c` keeps a value for each side.
+- **Do not share built programs** until ETSI has confirmed the terms.
+
+## 9. Tests
+
+| Command | What it shows |
+|---|---|
+| `cargo test` | Message parsing, text decoding, voice block layout, control bits, call handling, individual calls, transmission, typed commands, resampler |
+| `python -I tests\call_test.py <shackline.exe> <reference folder>` | 60 checks of individual calls, with the stand-in server as the other station |
+| `cargo test -p shackline-codec -- --ignored` | Coder and decoder identical to ETSI's programs, run together and after reset (needs `SHACKLINE_TEST_PCM`, `_SER`, `_OUT`) |
+| `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
+| `python -I tests\mock_server.py <shackline.exe>` | 25 checks: login, reconnect, silence, text, certificate rejection |
+| `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 69 checks of the app's C interface against the stand-in server |
+| `flutter test` (in `app`) | 20 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+
+The voice test needs the reference programs and encoded speech made by `codec-test\test_codec.py`. Add `--play` for a one-second playback check. The stand-in server reflects our reading of the protocol, not TetraX itself.
+
+## 10. Observed on TetraX, and open questions
+
+- On 4 December, calls on group 91 arrived without any profile being created.
+- On 4 December the server sent a deregistration for our ID one second after registering, with Z3DMR set up on the phone. Likely, not proven: the same ID in use twice.
+- One transmission was replaced by another from the same station with no idle in between.
+- With the stage 1 program, one call showed 49 voice blocks (2.9 s) over about 6 s, and another 16 blocks (about 1 s) over 4 s. Cause unknown; the new per-call report should show it.
+- TetraX sends control octet `0x00` (as brew-server does, not the `0x80` of the specification). No unusable frames in 191 blocks.
+- Live on a regional talkgroup, 4 December: audio arrived in real time; the end of call came about 0.1 s after the last block in three of four recordings.
+- One call paused for more than 3 s and was split into two recordings; the wait is now 15 s. One 808 ms gap was also seen.
+- Individual call to 9990 on 4 December: TetraX sent setup accept `05`, alerting `07` and connect request `08` within the same second. In the connect request the source was our ID and the destination 9990 (brew-server's parrot swaps them). We confirmed.
+- Our turn: TetraX answered our `0c 00 00` with `0c 00 00`. After our `0d` it sent `0c 03 01`, 137 voice blocks over 8.33 s (longest gap 72 ms, control `00`, no unusable frames), then `0d 01 00`. We had sent 8.22 s. Our hang-up ended the call.
+- Incoming calls from another station on 4 December: TetraX delivered them. We answered two with alerting then connect request (source ourselves, destination the caller); TetraX sent connect confirm `00 00` and transmit idle `00 00`, and 5 s later a release, cause 1. The user reports it dropped by itself on the other end, with no audio either way. Neither side had taken a turn.
+- Changed afterwards: accept is sent before alerting, and the connect request keeps the caller as source (as TetraX did when answering our call, and as TetraTerminal does; brew-server's notes suggest the other order). `--trace` logs the octets of call control both ways.
+- Second trial the same day with the changed answer and `--trace`. The other station's set-up had priority, duplex, method (0, direct), grant and the other option octets all zero, so we sent accept without alerting. In six calls the release (cause 1) came: 5 s after connect when nobody took a turn (four calls); 5 s after the end of the other station's turn; 5 s after the end of ours. So a half duplex call ends after about 5 s with nobody talking. Whether TetraX or the other app does this is not known, and the earlier drops were probably the same thing rather than a fault in the answer.
+- In that trial the other station took the turn with `0c 00 00`, relayed to us, and we received 140 blocks (8.40 s, longest gap 145 ms, no unusable frames). We then sent a 5.22 s turn in another call; TetraX sent us no grant in reply, unlike the parrot call. The user reports that the other station heard it.
+- Not seen: an outgoing call to another station.
+- Parrot test on 4 December: 126 blocks (7.56 s) sent to group 9990 while affiliated to it. The reply came from source 9990 as soon as the transmission ended: 126 blocks over 7.66 s, longest gap 64 ms, control octet `00`, no unusable frames, ended by the server. The user reported it sounded good. The loudest sample sent was only 6% of full scale.
+- In that test Windows reported one microphone buffer gap. Length and cause unknown.
+- Does TetraPack's restriction on software without a radio affect a client of FreeSTAR?
+- May ETSI's codec be distributed in a free app?
+- What profile did the user's contact mean?
+- Do radios and Z3DMR interoperate with our individual calls?
+
+## 11. The app
+
+### Engine interface
+
+The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
+
+- Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`).
+- `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
+- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`.
+
+### Screens
+
+- Look (chosen 4 December 2026): a light operator console, Segoe UI and Consolas, with Shackline's own mark (a roof over three bars) in the bar and as the program icon (`tools/make-icon.py`). The earlier icon was Flutter's default logo.
+- Top bar: menu button, mark and name, callsign and DMR ID, connection state, message button with a count of unread messages.
+- Left menu (hideable; remembered): talkgroups, add, call a station; at its foot **Settings** and **Disconnect**. Below 820 pixels wide it opens over the screen. Leaving a talkgroup asks first, because it restarts the connection.
+- Middle: a banner for who is speaking or the state of a call, "Last heard" with the engine's log behind a second tab, and the talk bar (dark when ready, red only on air). Clicking a station puts its ID in the call box; the speech-bubble button on a row starts a message to it.
+- Right: message panel (hideable; remembered). Send to a station or talkgroup, reply, delivery state. It shares the width when the middle keeps at least 460 pixels, otherwise it covers the screen. Messages are kept only while the program runs.
+- Settings screen: **Login** (ID, network, talkgroups, password, call saving, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **About**. An incoming call closes it.
+- On startup the app connects by itself when the ID is saved and the password is remembered; otherwise, or if the login is refused, it shows the login screen. Connecting transmits nothing.
+
+### Behaviour
+
+- One connection at a time. Individual calls are always allowed.
+- Talk button and space bar (not while typing): held, or with "Hold to talk" off, pressed to start and again to stop. Neither answers a call. In full duplex a press mutes or unmutes. Losing the window's focus or opening the settings releases it. The 60 s transmit time-out applies. A latched press is let go if the engine ends the transmission, or has not begun it after ten polls (about 1 s).
+- "Last heard" is built by the app from the polled state: at most 200 entries, kept until the program closes or the ID changes.
+- Changing the set of talkgroups logs in again (leaving a group without that has not been checked against the protocol).
+- Settings are in `%APPDATA%\Shackline\settings.json`. The password is saved only on request, in Windows Credential Manager, and only after the server has accepted it. Settings and a password saved under the old name "TetraX" are carried over (settings checked; moving the password not tested).
+- The built app holds ETSI's codec, so it is built in `.shackline\app-build` in the user folder, outside the project. **Do not share builds.**
+- The server is now sent `shackline-terminal/<version>` as User-Agent. TetraX has only been seen with the old string.
+- Not yet: Android, an installer, choice of audio devices, echo cancellation, ESSID.

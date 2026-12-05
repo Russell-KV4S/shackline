@@ -1,0 +1,40 @@
+# Builds the Windows app. The program contains ETSI's codec, so it is built outside
+# this project (and so outside OneDrive), in .shackline\app-build in your user folder.
+#   -Run   start the app when it is built
+param([switch]$Run)
+$ErrorActionPreference = 'Stop'
+
+$project = Split-Path $PSScriptRoot -Parent
+$work = Join-Path $HOME '.shackline\app-build'
+
+function Invoke-Step([string]$what, [scriptblock]$command) {
+    Write-Host "== $what"
+    & $command
+    if ($LASTEXITCODE -ne 0) { throw "$what failed" }
+}
+
+Push-Location $project
+try {
+    Invoke-Step 'engine' { cargo build --release -p shackline-engine }
+    $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+} finally { Pop-Location }
+
+# Copy the app's sources, keeping what earlier builds left in the work folder.
+robocopy (Join-Path $project 'app') $work /MIR /XD build .dart_tool ephemeral .idea /XF .flutter-plugins-dependencies *.iml /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw 'copying the app sources failed' }
+
+$program = Join-Path $work 'build\windows\x64\runner\Release'
+if (Get-Process shackline_app -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$program\*" }) {
+    throw 'close the Shackline app first'
+}
+
+Push-Location $work
+try {
+    # Fetches any package missing from this account's cache. The build alone does not.
+    Invoke-Step 'packages' { flutter pub get --enforce-lockfile }
+    Invoke-Step 'app' { flutter build windows --release }
+} finally { Pop-Location }
+
+Copy-Item (Join-Path $target 'release\shackline_engine.dll') $program -Force
+Write-Host "Built: $program\shackline_app.exe"
+if ($Run) { Start-Process "$program\shackline_app.exe" -WorkingDirectory $program }

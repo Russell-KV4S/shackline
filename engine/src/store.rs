@@ -1,0 +1,121 @@
+//! What the app remembers: settings in a small file, and the password (only if the
+//! user asks) in the operating system's secure store.
+
+use std::path::PathBuf;
+use std::{env, fs, io};
+
+use serde::{Deserialize, Serialize};
+
+/// Set by tests, so that they leave the user's settings and passwords alone.
+const TEST_FOLDER: &str = "SHACKLINE_DATA_DIR";
+
+/// The folder and secure store name used until 4 December 2026. What is found
+/// there is carried over.
+const OLD_NAME: &str = "TetraX";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// DMR ID; zero before the first login.
+    pub id: u32,
+    pub groups: Vec<u32>,
+    /// Where the talk button transmits.
+    pub talk: Option<u32>,
+    /// Save each call heard.
+    pub record: bool,
+    /// Whether the password is in the secure store.
+    pub remember: bool,
+    /// The talk button is pressed to start and again to stop, instead of held.
+    pub latch: bool,
+    /// Shown beside the DMR ID. Not sent anywhere.
+    pub callsign: String,
+    /// The user has hidden the side menu.
+    pub hide_menu: bool,
+    /// The user keeps the message panel open.
+    pub messages: bool,
+}
+
+pub fn home() -> Option<PathBuf> {
+    env::var_os("USERPROFILE").or_else(|| env::var_os("HOME")).map(PathBuf::from)
+}
+
+fn folder(name: &str) -> Option<PathBuf> {
+    if let Some(test) = env::var_os(TEST_FOLDER) {
+        return Some(test.into());
+    }
+    match env::var_os("APPDATA") {
+        Some(data) => Some(PathBuf::from(data).join(name)),
+        None => home().map(|h| h.join(".config").join(name)),
+    }
+}
+
+fn file_in(name: &str) -> io::Result<PathBuf> {
+    folder(name).map(|f| f.join("settings.json")).ok_or_else(|| io::Error::other("no folder for settings"))
+}
+
+fn file() -> io::Result<PathBuf> {
+    file_in("Shackline")
+}
+
+/// The saved settings, or the defaults if there are none that can be read.
+pub fn load() -> Settings {
+    let data = file().and_then(fs::read).or_else(|e| match e.kind() {
+        io::ErrorKind::NotFound => file_in(OLD_NAME).and_then(fs::read),
+        _ => Err(e),
+    });
+    data.ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+}
+
+pub fn save(settings: &Settings) -> io::Result<()> {
+    let path = file()?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, serde_json::to_vec_pretty(settings)?)
+}
+
+fn testing() -> bool {
+    env::var_os(TEST_FOLDER).is_some()
+}
+
+fn entry(name: &str, id: u32) -> Result<keyring::v1::Entry, keyring::v1::Error> {
+    let service = if testing() { format!("{name} test") } else { name.to_string() };
+    keyring::v1::Entry::new(&service, &id.to_string())
+}
+
+fn read(name: &str, id: u32) -> Option<String> {
+    entry(name, id).and_then(|e| e.get_password()).ok()
+}
+
+fn delete(name: &str, id: u32) -> Result<(), String> {
+    match entry(name, id).and_then(|e| e.delete_credential()) {
+        Ok(()) | Err(keyring::v1::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub fn password(id: u32) -> Option<String> {
+    if let Some(found) = read("Shackline", id) {
+        return Some(found);
+    }
+    if testing() {
+        return None;
+    }
+    let old = read(OLD_NAME, id)?;
+    // Move it; if that fails it stays where it was and is found again next time.
+    if set_password(id, &old).is_ok() {
+        let _ = delete(OLD_NAME, id);
+    }
+    Some(old)
+}
+
+pub fn set_password(id: u32, password: &str) -> Result<(), String> {
+    entry("Shackline", id).and_then(|e| e.set_password(password)).map_err(|e| e.to_string())
+}
+
+pub fn forget_password(id: u32) -> Result<(), String> {
+    if !testing() {
+        delete(OLD_NAME, id)?;
+    }
+    delete("Shackline", id)
+}

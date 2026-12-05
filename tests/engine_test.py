@@ -1,0 +1,287 @@
+"""The C interface the app uses, driven against the stand-in server.
+
+usage: python -I engine_test.py <shackline_engine.dll> <folder with in.pcm, ref.ser>
+Settings and recordings go to a temporary folder. The "remember the password"
+checks store a throwaway password under "Shackline test" in the system's secure
+store, and remove it again.
+"""
+import array, ctypes, importlib.util, json, os, queue, struct, sys, tempfile, time, wave
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("mock_server", os.path.join(HERE, "mock_server.py"))
+mock = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mock)
+
+dll_path, reference = sys.argv[1], sys.argv[2]
+US, THEM = int(mock.ISSI), 2222222
+FRAMES = 100  # three seconds
+pcm = open(os.path.join(reference, "in.pcm"), "rb").read()[: FRAMES * 480]
+ser = array.array("h", open(os.path.join(reference, "ref.ser"), "rb").read())
+
+
+def block(n):
+    bits = [0] * 8 + list(ser[2 * n * 138 + 1:(2 * n + 1) * 138]) + list(ser[(2 * n + 1) * 138 + 1:(2 * n + 2) * 138]) + [0] * 6
+    return bytes(sum(bits[i + j] << (7 - j) for j in range(8)) for i in range(0, 288, 8))
+
+
+EXPECTED = [block(n) for n in range(FRAMES // 2)]
+received = queue.Queue()
+link = []
+
+
+def serve_client(c, number):
+    c.settimeout(100)
+    link.append(c)
+    while True:
+        op, data = mock.read_frame(c)
+        if op == 9:
+            mock.send_frame(c, 10, data)
+        elif op == 2:
+            received.put(data)
+        elif op == 8:
+            return mock.send_frame(c, 8, data)
+
+
+def send(message):
+    mock.send_frame(link[-1], 2, message)
+
+
+def next_message(timeout=20):
+    return received.get(timeout=timeout)
+
+
+def quiet(seconds=0.7):
+    time.sleep(seconds)
+    return received.empty()
+
+
+def until(kind, timeout=10):
+    """The next message of this class and type, and the voice blocks before it."""
+    voice = []
+    while True:
+        m = next_message(timeout)
+        if m[:2] == kind:
+            return m, voice
+        voice.append(m)
+
+
+def msg(state, call, rest=b""):
+    return bytes([0xF1, state]) + call + rest
+
+
+def circular(state, call, source, destination, duplex=0, method=1, extra=0):
+    return msg(state, call, struct.pack("<II", source, destination) + bytes(32) + bytes([0, 0, 0, duplex, method, 0, 0, 0, 0, 0, 0]) + bytes(extra))
+
+
+def voice(call, data):
+    send(bytes([0xF2, 0]) + call + struct.pack("<H", 288) + data)
+
+
+class Engine:
+    def __init__(self, path):
+        self.dll = ctypes.CDLL(path)
+        for name in ("tx_load", "tx_start", "tx_command", "tx_poll", "tx_stop", "tx_forget", "tx_prefer"):
+            getattr(self.dll, name).restype = ctypes.c_void_p
+        self.dll.tx_free.argtypes = [ctypes.c_void_p]
+        self.dll.tx_start.argtypes = self.dll.tx_command.argtypes = self.dll.tx_prefer.argtypes = [ctypes.c_char_p]
+        self.log = []
+        self.texts = []
+        self.last = {}
+
+    def call(self, name, request=None):
+        function = getattr(self.dll, name)
+        pointer = function() if request is None else function(json.dumps(request).encode())
+        text = ctypes.string_at(pointer).decode()
+        self.dll.tx_free(pointer)
+        return json.loads(text)
+
+    def command(self, cmd, **more):
+        return self.call("tx_command", {"cmd": cmd, **more})
+
+    def poll(self):
+        self.last = self.call("tx_poll")
+        self.log += self.last["log"]
+        self.texts += self.last.get("texts", [])
+        return self.last
+
+    def wait(self, test, timeout=20):
+        end = time.time() + timeout
+        while time.time() < end:
+            if test(self.poll()):
+                return True
+            time.sleep(0.05)
+        print(json.dumps(self.last), *self.log[-15:], sep="\n")
+        return False
+
+    def said(self, text, timeout=10):
+        return self.wait(lambda _: any(text in line for line in self.log), timeout)
+
+
+check = mock.check
+mock.websocket = serve_client
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+url = f"http://127.0.0.1:{mock.serve()}"
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+    os.environ["SHACKLINE_DATA_DIR"] = os.path.join(folder, "data")
+    os.environ["USERPROFILE"] = folder
+    wav = os.path.join(folder, "say.wav")
+    with wave.open(wav, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(pcm)
+    e = Engine(dll_path)
+
+    first = e.call("tx_load")
+    check("starts with empty settings", first["id"] == 0 and first["groups"] == [] and not first["has_password"])
+    check("reports stopped before connecting", e.poll()["link"] == "stopped" and not e.last["running"])
+    check("refuses a command while not connected", "error" in e.command("press"))
+    request = {"id": US, "password": mock.PASSWORD, "groups": [91, 92], "talk": 91, "record": True,
+               "server": url, "silent": True, "send": wav}
+    check("refuses a bad ID", "7 digits" in e.call("tx_start", {**request, "id": 12}).get("error", ""))
+    check("refuses to start without a password", "password" in e.call("tx_start", {**request, "password": ""}).get("error", ""))
+    check("refuses a request it cannot read", "error" in e.call("tx_start", {"nonsense": 1}))
+
+    check("starts", e.call("tx_start", request).get("ok") is True)
+    check("registers", next_message()[:2] == b"\xf0\x01")
+    check("joins both groups", next_message()[18:] == struct.pack("<II", 91, 92))
+    check("goes online", e.wait(lambda s: s["link"] == "online" and s["running"]))
+    saved = e.call("tx_load")
+    check("saves the settings", (saved["id"], saved["groups"], saved["talk"], saved["record"]) == (US, [91, 92], 91, True))
+    check("messages carry no keyboard instructions", e.said("connecting to") and not any("Enter" in line for line in e.log))
+
+    check("a release alone does nothing", e.command("release")["ok"] and quiet())
+    e.command("press")
+    over = next_message()
+    call = over[2:18]
+    check("press starts a group transmission", over[:2] == b"\xf1\x02" and over[18:26] == struct.pack("<II", US, 91))
+    check("shows transmitting", e.wait(lambda s: s["transmitting"]))
+    e.command("press")
+    time.sleep(0.6)
+    e.command("release")
+    idle, blocks = until(b"\xf1\x03")
+    check("release ends it; a second press changed nothing", idle[2:18] == call and all(m[:2] == b"\xf2\x00" for m in blocks))
+    # The last block of an early release is padded with silence, so it is not compared.
+    check("voice is identical to ETSI's encoder", len(blocks) > 5 and [m[20:] for m in blocks[:-1]] == EXPECTED[:len(blocks) - 1])
+    check("shows not transmitting", e.wait(lambda s: not s["transmitting"]))
+    check("says it was released", e.said("(released)"))
+
+    e.command("group", id=92)
+    check("remembers the chosen group", e.wait(lambda s: s["talk_group"] == 92) and e.call("tx_load")["talk"] == 92)
+    e.command("press")
+    over = next_message()
+    check("transmits on the chosen group", over[22:26] == struct.pack("<I", 92))
+    e.command("release")
+    until(b"\xf1\x03")
+
+    group_call = bytes([8]) * 16
+    send(msg(2, group_call, struct.pack("<IIBBH", THEM, 91, 0, 0, 0)))
+    voice(group_call, EXPECTED[0])
+    check("shows who is heard", e.wait(lambda s: s["heard"] == {"group": 91, "source": THEM, "private": False}))
+    send(msg(3, group_call, bytes([0])))
+    check("and when they stop", e.wait(lambda s: s["heard"] is None))
+    check("records the call", e.said("saved ") and any(f.endswith(f"g91-{THEM}.wav") for f in os.listdir(os.path.join(folder, "Shackline-recordings"))))
+
+    check("saves a callsign in capitals", e.call("tx_prefer", {"callsign": " n0call "})["ok"] and e.call("tx_load")["callsign"] == "N0CALL")
+    check("refuses what is not a callsign", "error" in e.call("tx_prefer", {"callsign": "not a call!"}))
+    e.call("tx_prefer", {"latch": True, "hide_menu": True})
+    kept = e.call("tx_load")
+    check("changes only the preference given", (kept["callsign"], kept["latch"], kept["hide_menu"], kept["messages"], kept["id"]) == ("N0CALL", True, True, False, US))
+
+    e.command("text", ref=1, to=THEM, text="Good signal")
+    header, body = next_message(), next_message()
+    sent_id = header[2:18]
+    check("announces a text message", header == msg(11, sent_id, struct.pack("<II", US, THEM) + bytes(32)))
+    data = body[20:]
+    check("sends its text", body[:2] == b"\xf2\x01" and body[2:18] == sent_id and struct.unpack("<H", body[18:20])[0] == len(data) * 8
+          and data[:2] == b"\x82\x04" and data[3:] == b"\x01Good signal")
+    check("says it was sent", e.wait(lambda _: {"kind": "sent", "ref": 1} in e.texts))
+    report = bytes([6]) * 16
+    send(msg(11, report, struct.pack("<II", THEM, US) + bytes(32)))
+    send(bytes([0xF2, 1]) + report + struct.pack("<H", 32) + bytes([0x82, 0x10, 0, data[2]]))
+    check("says it was delivered", e.wait(lambda _: {"kind": "delivered", "ref": 1} in e.texts))
+    check("acknowledges the report", next_message()[:2] == b"\xf2\x02")
+    incoming = bytes([4]) * 16
+    send(msg(11, incoming, struct.pack("<II", THEM, US) + bytes(32)))
+    send(bytes([0xF2, 1]) + incoming + struct.pack("<H", 56) + b"\x82\x04\x09\x01Yes")
+    receipt, back, told = next_message(), next_message(), next_message()
+    check("acknowledges a text to the server", receipt[:2] == b"\xf2\x02" and receipt[2:18] == incoming)
+    check("tells the sender it arrived", back[18:26] == struct.pack("<II", US, THEM) and told[20:] == bytes([0x82, 0x10, 0, 9]))
+    check("hands the text to the app", e.wait(lambda _: {"kind": "received", "from": THEM, "to": US, "group": False, "text": "Yes"} in e.texts))
+    e.command("text", ref=2, to=91, group=True, text="CQ")
+    header, body = next_message(), next_message()
+    check("sends to a talkgroup without asking for a report", header[22:26] == struct.pack("<I", 91) and body[20:22] == b"\x82\x00")
+    e.command("text", ref=3, to=THEM, text="x" * 200)
+    check("refuses a message too long", e.wait(lambda _: any(t["kind"] == "failed" and t["ref"] == 3 for t in e.texts)) and quiet())
+
+    check("refuses a number out of range", "error" in e.command("call", id=0))
+    check("refuses an unknown command", "error" in e.command("explode"))
+    e.command("call", id=THEM)
+    setup = next_message()
+    call = setup[2:18]
+    check("call sends a set-up", setup == circular(4, call, US, THEM, extra=34))
+    check("shows calling", e.wait(lambda s: s["call"] == {"phase": "calling", "peer": THEM, "duplex": False, "theirs": False}))
+    send(msg(7, call))
+    check("shows ringing", e.wait(lambda s: s["call"]["phase"] == "ringing"))
+    send(circular(8, call, THEM, US, method=0))
+    check("confirms the answer", next_message() == msg(9, call, bytes([1, 0])))
+    check("shows connected", e.wait(lambda s: s["call"]["phase"] == "connected"))
+    e.command("press")
+    check("press takes the turn", next_message() == msg(12, call, bytes([0, 0])))
+    time.sleep(0.4)
+    e.command("release")
+    release, blocks = until(b"\xf1\x0d")
+    check("release gives it up", release == msg(13, call, bytes([1, 0])) and len(blocks) > 2)
+    send(msg(12, call, bytes([3, 1])))
+    voice(call, EXPECTED[0])
+    check("shows their turn", e.wait(lambda s: s["call"]["theirs"] and s["heard"] and s["heard"]["private"]))
+    e.command("press")
+    check("will not talk over them", e.said("the other side is talking") and quiet())
+    send(msg(13, call, bytes([1, 0])))
+    check("their turn ends", e.wait(lambda s: not s["call"]["theirs"]))
+    e.command("hangup")
+    check("hang up releases the call", next_message() == msg(10, call, bytes([1])))
+    check("shows no call", e.wait(lambda s: s["call"]["phase"] == "idle"))
+
+    call = bytes([5]) * 16
+    send(circular(4, call, THEM, US, duplex=1, extra=34))
+    check("accepts and rings", [next_message(), next_message()] == [msg(5, call), msg(7, call)])
+    check("shows an incoming full duplex call", e.wait(lambda s: s["call"] == {"phase": "incoming", "peer": THEM, "duplex": True, "theirs": False}))
+    e.command("press")
+    check("the talk button does not answer it", quiet() and not e.poll()["transmitting"])
+    e.command("answer")
+    check("answers", next_message()[:2] == b"\xf1\x08")
+    send(msg(9, call, bytes([1, 0])))
+    check("full duplex transmits by itself", e.wait(lambda s: s["transmitting"] and s["call"]["phase"] == "connected" and not s["muted"]))
+    e.command("release")
+    e.command("press")
+    time.sleep(0.3)
+    check("the talk button leaves full duplex alone", e.poll()["transmitting"] and not e.last["muted"])
+    e.command("talk")
+    check("mutes", e.wait(lambda s: s["muted"] and s["transmitting"]))
+    e.command("talk")
+    check("unmutes", e.wait(lambda s: not s["muted"]))
+    while not received.empty():
+        received.get()
+    started = time.time()
+    check("stop answers", e.call("tx_stop")["ok"] is True)
+    release, _ = until(b"\xf1\x0a")
+    goodbye, _ = until(b"\xf0\x00")
+    check("stop hangs up, then deregisters", release == msg(10, call, bytes([1])) and time.time() - started < 6)
+    check("shows stopped", e.poll()["link"] == "stopped" and not e.last["transmitting"])
+
+    check("a wrong password stops", e.call("tx_start", {**request, "password": "wrong-" + mock.PASSWORD, "remember": True}).get("ok") is True
+          and e.wait(lambda s: not s["running"]) and "login rejected" in (e.last["error"] or ""))
+    check("and is not remembered", not e.call("tx_load")["has_password"])
+
+    e.log.clear()
+    check("starts again after stopping", e.call("tx_start", {**request, "remember": True}).get("ok") is True
+          and e.wait(lambda s: s["link"] == "online"))
+    check("remembers the password once accepted", e.said("password saved") and e.call("tx_load")["has_password"])
+    check("connects with the remembered password", e.call("tx_start", {**request, "password": "", "remember": True}).get("ok") is True
+          and e.wait(lambda s: s["link"] == "online", 30))
+    written = open(os.path.join(folder, "data", "settings.json"), encoding="utf-8").read()
+    check("password is not in the settings file or messages", mock.PASSWORD not in written and not any(mock.PASSWORD in line for line in e.log))
+    check("forgets it when asked", e.call("tx_forget")["ok"] is True and not e.call("tx_load")["has_password"])
+    e.call("tx_stop")
+
+print(f"\n{sum(mock.checks)} of {len(mock.checks)} checks passed")
+sys.exit(0 if all(mock.checks) else 1)

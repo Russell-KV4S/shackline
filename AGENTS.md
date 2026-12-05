@@ -1,0 +1,17 @@
+# Notes for AI assistants working on Shackline
+
+Read first:
+
+1. `SHACKLINE-PROJECT-SPEC.md`: what is built, the protocol as used, what has and has not been seen on the real network.
+2. `SHACKLINE-PROJECT-MEMORY.md`, if present (the owner's private working notes; not in the repository): history, decisions, preferences, how to build and test on this PC.
+3. `SHACKLINE-PLAN.md` and `SHACKLINE-CODEC-STUDY.md`.
+
+Rules:
+
+- Never write a network password into source, documents, notes or logs.
+- ETSI's codec source stays outside the project. Never copy it in, and never share or commit built programs.
+- The app is named Shackline. "TetraX" is the name of someone else's network: use it only to mean that network.
+- Keep TLS certificate checking on.
+- Nothing may be transmitted without an explicit user action. New transmit features are tried on the parrot (9990) first.
+- Keep personal data (IDs and callsigns of real people, recordings, logs) out of the repository.
+- A pass against the stand-in server in `tests` is not proof that something works on TetraX. Say which is which.

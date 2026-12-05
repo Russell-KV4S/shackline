@@ -1,0 +1,607 @@
+//! Ties calls to the speaker, recordings, microphone and typed commands.
+
+use std::sync::mpsc;
+use std::time::Instant;
+
+use shackline_core::call::{Calls, Notice, View};
+use shackline_core::client::Event;
+use shackline_core::proto::{self, CallId};
+use shackline_core::text::{self, Texts};
+use shackline_core::transmit::{Sent, Transmitter};
+use shackline_core::voice::{Output, Receiver};
+
+use crate::audio::{Microphone, Player};
+use crate::record::Recorder;
+use crate::{hint, keyboard, say};
+
+/// Where received audio goes.
+pub struct Sinks {
+    pub player: Option<Player>,
+    pub recorder: Option<Recorder>,
+    /// Set while transmitting, so that the speaker does not feed the microphone.
+    pub mute: bool,
+}
+
+impl Sinks {
+    fn take(&mut self, o: Output) {
+        match o {
+            Output::Started { group, source, private } => {
+                say(if private { format!("call: listening to {source}") } else { format!("group {group}: listening to {source}") });
+                if let Some(r) = &mut self.recorder {
+                    r.start(group, source, private);
+                }
+            }
+            Output::Audio { data, samples } => {
+                if let Some(p) = &mut self.player
+                    && !self.mute
+                {
+                    p.push(samples);
+                }
+                if let Some(r) = &mut self.recorder {
+                    r.add(data, samples);
+                }
+            }
+            Output::Ended { report } => {
+                if let Some(p) = &mut self.player {
+                    p.end();
+                }
+                let on = if report.private { "call".into() } else { format!("group {}", report.group) };
+                say(format!(
+                    "{on}: {} finished ({}): {:.2} s of audio in {} blocks, arrived over {:.2} s, longest gap {} ms, ended {} ms after the last block",
+                    report.source,
+                    report.why,
+                    report.audio_ms() as f64 / 1000.0,
+                    report.blocks,
+                    report.span_ms as f64 / 1000.0,
+                    report.longest_gap_ms,
+                    report.tail_ms
+                ));
+                let controls: Vec<String> = report.controls.iter().map(|c| format!("{c:02x}")).collect();
+                say(format!("  control octets [{}], unusable frames {}", controls.join(" "), report.bad_frames));
+                if let Some(r) = &mut self.recorder {
+                    match r.finish() {
+                        Ok(Some(path)) => say(format!("  saved {}", path.display())),
+                        Ok(None) => {}
+                        Err(e) => say(format!("  could not save: {e}")),
+                    }
+                }
+            }
+            Output::Note(text) => say(text),
+        }
+    }
+}
+
+enum Source {
+    Microphone(Microphone),
+    /// A recording sent at the speed it would be spoken.
+    File { started: Instant, sent: usize },
+    /// Muted in a full duplex call: silence keeps the call up, with the microphone closed.
+    Silence { started: Instant, sent: usize },
+}
+
+/// Something the user asked for, typed or pressed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// Enter on its own: start or stop talking.
+    Talk,
+    Call { peer: u32, duplex: bool },
+    Answer,
+    HangUp,
+    /// The talk button went down, or came up. In full duplex they do nothing.
+    Press,
+    Release,
+    /// Where the talk button transmits when not in an individual call.
+    SelectGroup(u32),
+    /// Send a text message. `id` is the interface's own name for it.
+    Text { id: u32, to: u32, group: bool, text: String },
+    Unknown,
+}
+
+/// What an interface shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Status {
+    pub talk_group: Option<u32>,
+    pub transmitting: bool,
+    /// The microphone is closed in a full duplex call.
+    pub muted: bool,
+    /// Talkgroup (or other station), source, individual call.
+    pub heard: Option<(u32, u32, bool)>,
+    pub call: View,
+}
+
+pub fn command(line: &str) -> Command {
+    let mut words = line.split_whitespace();
+    let Some(first) = words.next() else { return Command::Talk };
+    let rest: Vec<&str> = words.collect();
+    match (first.to_ascii_lowercase().as_str(), &rest[..]) {
+        ("a" | "answer", []) => Command::Answer,
+        ("h" | "hang" | "hangup" | "r" | "reject", []) => Command::HangUp,
+        (word @ ("c" | "call" | "d" | "duplex"), [id]) => match id.parse() {
+            Ok(peer @ 1..=0xff_ffff) => Command::Call { peer, duplex: word.starts_with('d') },
+            _ => Command::Unknown,
+        },
+        _ => Command::Unknown,
+    }
+}
+
+/// Seen on TetraX: a half duplex call ends soon after nobody is talking.
+const HURRY: &str = "  (a call can end after about 5 seconds with nobody talking)";
+
+const TRY_CALLS: &str = "individual calls need --calls";
+
+pub const CALL_HELP: &str = "calls: type  c <ID>  to call (half duplex), d <ID>  full duplex, a  answer, h  hang up or reject, then Enter. Enter alone: talk, or mute in full duplex";
+
+pub struct Talk {
+    pub transmitter: Transmitter,
+    /// Where Enter transmits when not in an individual call.
+    group: Option<u32>,
+    /// Send this instead of the microphone.
+    file: Option<Vec<i16>>,
+    source: Option<Source>,
+    /// Gaps reported by microphones closed during this transmission.
+    gaps: u64,
+    /// Muted by the user in a full duplex call.
+    muted: bool,
+}
+
+enum Target {
+    Group(u32),
+    Turn(CallId, u32),
+}
+
+impl Talk {
+    pub fn new(transmitter: Transmitter, group: Option<u32>, file: Option<Vec<i16>>) -> Self {
+        Talk { transmitter, group, file, source: None, gaps: 0, muted: false }
+    }
+
+    fn open_source(&self, now: Instant) -> Option<Source> {
+        if self.file.is_some() {
+            return Some(Source::File { started: now, sent: 0 });
+        }
+        match Microphone::open() {
+            Ok(m) => {
+                say(format!("using {}", m.description));
+                Some(Source::Microphone(m))
+            }
+            Err(e) => {
+                say(format!("cannot transmit: {e}"));
+                None
+            }
+        }
+    }
+
+    /// Our side of a full duplex call: the microphone stays open until mute or hang-up.
+    fn open_duplex(&mut self, call: CallId, peer: u32, now: Instant) {
+        let source = self.open_source(now);
+        let live = source.is_some();
+        self.muted = !live;
+        self.source = Some(source.unwrap_or(Source::Silence { started: now, sent: 0 }));
+        self.transmitter.start_duplex(call, peer, now);
+        say(if live {
+            hint(">>> YOUR MICROPHONE IS LIVE.", " Press Enter to mute or unmute; type h and Enter to hang up.")
+        } else {
+            hint("sending silence", "; press Enter to try the microphone again")
+        });
+    }
+
+    fn close_source(&mut self) {
+        if let Some(Source::Microphone(m)) = self.source.take() {
+            self.gaps += m.gaps();
+        }
+    }
+
+    fn toggle_mute(&mut self, now: Instant) {
+        if self.muted {
+            if let Some(source) = self.open_source(now) {
+                self.source = Some(source);
+                self.muted = false;
+                say(">>> microphone live".into());
+            }
+        } else {
+            self.close_source();
+            self.source = Some(Source::Silence { started: now, sent: 0 });
+            self.muted = true;
+            say(hint("--- muted (microphone closed)", ". Press Enter to unmute"));
+        }
+    }
+
+    /// Returns whether transmission began.
+    fn start(&mut self, target: Target, now: Instant, out: &mut Vec<Vec<u8>>) -> bool {
+        let Some(source) = self.open_source(now) else { return false };
+        self.source = Some(source);
+        let to = match target {
+            Target::Group(group) => {
+                self.transmitter.start(group, uuid::Uuid::new_v4().into_bytes(), now, out);
+                format!("on group {group}")
+            }
+            Target::Turn(call, peer) => {
+                self.transmitter.start_turn(call, peer, now, out);
+                format!("to {peer}")
+            }
+        };
+        say(hint(&format!(">>> TRANSMITTING {to}"), ". Press Enter to stop."));
+        true
+    }
+
+    /// Moves audio from the source into messages; true once a file has all gone.
+    fn feed(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> bool {
+        match &mut self.source {
+            Some(Source::Microphone(m)) => {
+                self.transmitter.push(&m.read(), out);
+                false
+            }
+            Some(Source::File { started, sent }) => {
+                let file = self.file.as_deref().unwrap_or_default();
+                let due = ((now.duration_since(*started).as_millis() as usize) * 8).min(file.len());
+                self.transmitter.push(&file[*sent..due], out);
+                *sent = due;
+                if due < file.len() {
+                    return false;
+                }
+                if !self.transmitter.duplex() {
+                    return true;
+                }
+                say("end of file; sending silence".into());
+                self.source = Some(Source::Silence { started: now, sent: 0 });
+                false
+            }
+            Some(Source::Silence { started, sent }) => {
+                let due = (now.duration_since(*started).as_millis() as usize) * 8;
+                self.transmitter.push(&vec![0; due - *sent], out);
+                *sent = due;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Ends a transmission properly, if there is one.
+    fn stop(&mut self, why: &str, out: &mut Vec<Vec<u8>>) {
+        let sent = self.transmitter.stop(out);
+        self.finished(sent, why);
+    }
+
+    /// Ends a transmission without sending anything more.
+    fn abort(&mut self, why: &str) {
+        let sent = self.transmitter.abort();
+        self.finished(sent, why);
+    }
+
+    fn finished(&mut self, sent: Option<Sent>, why: &str) {
+        self.close_source();
+        let gaps = std::mem::take(&mut self.gaps);
+        let Some(sent) = sent else { return };
+        let level = u32::from(sent.peak) * 100 / 32767;
+        let to = if sent.private { format!("to {}", sent.to) } else { format!("to group {}", sent.to) };
+        say(format!("<<< stopped transmitting ({why}): {:.2} s {to}, loudest sample {level}%", sent.seconds()));
+        if sent.blocks > 0 && sent.peak < 500 {
+            say("  that was almost silent: check the microphone and its privacy setting".into());
+        }
+        if gaps > 0 {
+            say(format!("  the system reported {gaps} short gap(s) in the microphone audio"));
+        }
+    }
+}
+
+pub struct Station {
+    pub receiver: Receiver,
+    pub sinks: Sinks,
+    pub talk: Option<Talk>,
+    /// Present when individual calls are allowed.
+    pub calls: Option<Calls>,
+    /// A station to call as soon as we are connected, once.
+    pub dial: Option<(u32, bool)>,
+    /// What the user asks for; absent when nothing may be transmitted.
+    pub keys: Option<mpsc::Receiver<Command>>,
+    pub texts: Texts,
+    /// News of text messages, for an interface to take.
+    pub notes: Vec<text::Note>,
+}
+
+/// Most notes kept for a program that never takes them.
+const NOTES: usize = 200;
+
+impl Station {
+    pub fn status(&self, now: Instant) -> Status {
+        let talk = self.talk.as_ref();
+        Status {
+            talk_group: talk.and_then(|t| t.group),
+            transmitting: talk.is_some_and(|t| t.transmitter.active()),
+            muted: talk.is_some_and(|t| t.transmitter.duplex() && t.muted),
+            heard: self.receiver.hearing(now),
+            call: self.calls.as_ref().map(Calls::view).unwrap_or_default(),
+        }
+    }
+
+    pub fn handle(&mut self, event: Event, out: &mut Vec<Vec<u8>>) {
+        let now = Instant::now();
+        match event {
+            Event::Connected => {
+                if let Some(keys) = &self.keys {
+                    // Ignore keys pressed while there was no connection.
+                    while keys.try_recv().is_ok() {}
+                }
+                if keyboard() {
+                    if let Some(group) = self.talk.as_ref().and_then(|t| t.group) {
+                        say(format!("press Enter to talk on group {group}"));
+                    }
+                    if self.calls.is_some() {
+                        say(CALL_HELP.into());
+                    }
+                }
+                if let Some((peer, duplex)) = self.dial.take() {
+                    self.call(peer, duplex, now, out);
+                }
+            }
+            Event::Received(message) => {
+                if let Some(t) = &mut self.talk
+                    && t.transmitter.interrupted_by(message)
+                {
+                    t.abort("the server gave the channel away");
+                }
+                if let Some(n) = self.texts.message(message, uuid::Uuid::new_v4().into_bytes(), out) {
+                    self.note(n);
+                }
+                let mut notices = Vec::new();
+                if let Some(c) = &mut self.calls {
+                    c.message(message, now, out, &mut notices);
+                } else if let proto::Message::CallSetup { state: proto::SETUP_REQUEST, source, .. } = message {
+                    say(hint(&format!("{source} is calling"), "; start with --calls to be able to answer"));
+                }
+                for n in notices {
+                    self.notice(n, now);
+                }
+                let Station { receiver, sinks, .. } = self;
+                receiver.message(message, now, &mut |o| sinks.take(o));
+            }
+            Event::Tick => {
+                let typed: Vec<Command> = self.keys.iter().flat_map(|k| k.try_iter()).collect();
+                for c in typed {
+                    self.command(c, now, out);
+                }
+                if let Some(t) = &mut self.talk
+                    && t.transmitter.active()
+                {
+                    let done = t.feed(now, out);
+                    if done || t.transmitter.overdue(now) {
+                        t.stop(if done { "end of file" } else { "time-out timer" }, out);
+                        if let Some(c) = &mut self.calls {
+                            c.set_talking(false);
+                        }
+                    }
+                }
+                let mut notices = Vec::new();
+                if let Some(c) = &mut self.calls {
+                    c.tick(now, out, &mut notices);
+                }
+                for n in notices {
+                    self.notice(n, now);
+                }
+                let Station { receiver, sinks, .. } = self;
+                receiver.tick(now, &mut |o| sinks.take(o));
+            }
+            Event::Stopping => {
+                if let Some(t) = &mut self.talk {
+                    t.stop("closing", out);
+                }
+                if let Some(n) = self.calls.as_mut().and_then(|c| c.hang_up(out)) {
+                    self.notice(n, now);
+                }
+            }
+            Event::Disconnected => {
+                if let Some(t) = &mut self.talk {
+                    t.abort("connection lost");
+                }
+                if let Some(n) = self.calls.as_mut().and_then(Calls::lost) {
+                    self.notice(n, now);
+                }
+                let Station { receiver, sinks, .. } = self;
+                receiver.finish("disconnected", now, &mut |o| sinks.take(o));
+            }
+        }
+        // The speaker is silenced while we talk, except in full duplex (use a headset).
+        self.sinks.mute = self.talk.as_ref().is_some_and(|t| t.transmitter.active() && !t.transmitter.duplex());
+    }
+
+    fn command(&mut self, command: Command, now: Instant, out: &mut Vec<Vec<u8>>) {
+        match command {
+            Command::Talk => self.toggle_talk(now, out),
+            Command::Press | Command::Release => {
+                let Some(t) = &self.talk else { return };
+                if !t.transmitter.duplex() && t.transmitter.active() == (command == Command::Release) {
+                    self.toggle_talk(now, out);
+                }
+            }
+            Command::SelectGroup(group) => {
+                let Some(t) = &mut self.talk else { return };
+                if t.transmitter.active() && !t.transmitter.in_call() {
+                    t.stop("changed talkgroup", out);
+                }
+                t.group = Some(group);
+            }
+            Command::Call { peer, duplex } => self.call(peer, duplex, now, out),
+            Command::Answer => {
+                let Some(c) = &mut self.calls else { return say(TRY_CALLS.into()) };
+                if !c.ringing_here() {
+                    return say("no call to answer".into());
+                }
+                // Finish any group transmission before taking the call.
+                if let Some(t) = &mut self.talk {
+                    t.stop("answering a call", out);
+                }
+                match c.answer(now, out) {
+                    Ok(()) => say("answering".into()),
+                    Err(e) => say(e.into()),
+                }
+            }
+            Command::HangUp => {
+                let Some(c) = &mut self.calls else { return say(TRY_CALLS.into()) };
+                if c.idle() {
+                    return say("no call to hang up".into());
+                }
+                if c.connected().is_some()
+                    && let Some(t) = &mut self.talk
+                {
+                    t.stop("hanging up", out);
+                }
+                if let Some(n) = c.hang_up(out) {
+                    self.notice(n, now);
+                }
+            }
+            Command::Text { id, to, group, text } => {
+                let n = self.texts.send(id, to, group, &text, uuid::Uuid::new_v4().into_bytes(), out);
+                match &n {
+                    text::Note::Failed { why, .. } => say(format!("message not sent: {why}")),
+                    _ => say(format!("text message sent to {to}")),
+                }
+                self.note(n);
+            }
+            Command::Unknown => say(if self.calls.is_some() { CALL_HELP.into() } else { "press Enter alone to talk".into() }),
+        }
+    }
+
+    fn note(&mut self, note: text::Note) {
+        if self.notes.len() >= NOTES {
+            self.notes.remove(0);
+        }
+        self.notes.push(note);
+    }
+
+    fn call(&mut self, peer: u32, duplex: bool, now: Instant, out: &mut Vec<Vec<u8>>) {
+        let Some(c) = &mut self.calls else { return say(TRY_CALLS.into()) };
+        if !c.idle() {
+            return say(hint("already in a call", "; type h to hang up first"));
+        }
+        if let Some(t) = &mut self.talk {
+            t.stop("making a call", out);
+        }
+        match c.dial(peer, uuid::Uuid::new_v4().into_bytes(), duplex, now, out) {
+            Ok(()) if duplex => say(hint(&format!("calling {peer} in full duplex: your microphone opens when they answer. Use a headset."), " (h and Enter to give up)")),
+            Ok(()) => say(hint(&format!("calling {peer} ..."), " (h and Enter to give up)")),
+            Err(e) => say(format!("cannot call: {e}")),
+        }
+    }
+
+    fn toggle_talk(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) {
+        let Some(t) = &mut self.talk else { return };
+        if t.transmitter.duplex() {
+            t.feed(now, out);
+            return t.toggle_mute(now);
+        }
+        if t.transmitter.active() {
+            t.feed(now, out);
+            t.stop(if keyboard() { "Enter" } else { "released" }, out);
+            if let Some(c) = &mut self.calls {
+                c.set_talking(false);
+                if c.connected().is_some() {
+                    say(HURRY.into());
+                }
+            }
+            return;
+        }
+        if let Some(c) = &mut self.calls
+            && !c.idle()
+        {
+            match c.may_talk() {
+                Ok((call, peer)) => {
+                    // Close the recording of their last turn before ours.
+                    let sinks = &mut self.sinks;
+                    self.receiver.finish("your turn", now, &mut |o| sinks.take(o));
+                    if t.start(Target::Turn(call, peer), now, out) {
+                        c.set_talking(true);
+                    }
+                }
+                Err(e) if c.ringing_here() => say(hint(e, "; type a and Enter to answer")),
+                Err(e) => say(e.into()),
+            }
+            return;
+        }
+        match t.group {
+            Some(group) if self.receiver.busy(group, now) => say(format!("group {group} is busy; wait for the other station to finish")),
+            Some(group) => {
+                t.start(Target::Group(group), now, out);
+            }
+            None => say(hint("not in a call, and no talkgroup chosen: nothing to talk to", " (--talk)")),
+        }
+    }
+
+    fn notice(&mut self, notice: Notice, now: Instant) {
+        let Station { receiver, sinks, talk, .. } = self;
+        match notice {
+            Notice::Ringing { peer } => say(format!("{peer} is ringing")),
+            Notice::Incoming { peer, duplex: false } => say(hint(&format!("{}*** INCOMING CALL from {peer}", bell()), ": type a and Enter to answer, h and Enter to reject")),
+            Notice::Incoming { peer, duplex: true } => {
+                say(hint(&format!("{}*** INCOMING FULL DUPLEX CALL from {peer}", bell()), ": type a and Enter to answer, h and Enter to reject"));
+                say("  answering opens your microphone for the whole call; use a headset".into());
+            }
+            Notice::Connected { call, peer, duplex } => {
+                receiver.enter_private(call, peer, now, &mut |o| sinks.take(o));
+                if let Some(p) = &mut sinks.player {
+                    p.set_conversation(duplex);
+                }
+                if duplex {
+                    say(format!("*** CONNECTED to {peer}, full duplex"));
+                    if let Some(t) = talk {
+                        t.open_duplex(call, peer, now);
+                    }
+                } else {
+                    say(hint(&format!("*** CONNECTED to {peer}"), ". Enter starts and stops talking; h and Enter hangs up"));
+                    say(HURRY.into());
+                }
+            }
+            Notice::TheyTalk { peer } => say(format!("{peer} has the turn")),
+            Notice::TurnOver { call: _ } => {
+                receiver.finish("turn over", now, &mut |o| sinks.take(o));
+                say(hint("your turn", ": press Enter to talk"));
+                say(HURRY.into());
+            }
+            Notice::Yield => {
+                if let Some(t) = talk {
+                    t.abort("the other side took the turn");
+                }
+            }
+            Notice::Refused => {
+                if let Some(t) = talk {
+                    t.abort("the network refused the turn");
+                }
+            }
+            Notice::Ended { call: _, peer, why } => {
+                // A group transmission carries on if a call merely stopped ringing.
+                if let Some(t) = talk
+                    && t.transmitter.in_call()
+                {
+                    t.abort("call ended");
+                }
+                receiver.leave_private(now, &mut |o| sinks.take(o));
+                if let Some(p) = &mut sinks.player {
+                    p.set_conversation(false);
+                }
+                say(format!("*** call with {peer} ended: {why}"));
+            }
+            Notice::Info(text) => say(text),
+        }
+    }
+}
+
+/// The control character that sounds a terminal's bell.
+fn bell() -> &'static str {
+    if keyboard() { "\u{7}" } else { "" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_commands() {
+        assert_eq!(command(""), Command::Talk);
+        assert_eq!(command("  "), Command::Talk);
+        assert_eq!(command("c 2345678"), Command::Call { peer: 2345678, duplex: false });
+        assert_eq!(command("d 2345678"), Command::Call { peer: 2345678, duplex: true });
+        assert_eq!(command("A"), Command::Answer);
+        assert_eq!(command("h"), Command::HangUp);
+        for wrong in ["c", "c abc", "c 0", "c 99999999", "x", "a b"] {
+            assert_eq!(command(wrong), Command::Unknown, "{wrong}");
+        }
+    }
+}
