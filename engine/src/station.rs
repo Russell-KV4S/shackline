@@ -1,7 +1,7 @@
 //! Ties calls to the speaker, recordings, microphone and typed commands.
 
 use std::sync::mpsc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use shackline_core::call::{Calls, Notice, View};
 use shackline_core::client::Event;
@@ -96,6 +96,8 @@ pub enum Command {
     SelectGroup(u32),
     /// Send a text message. `id` is the interface's own name for it.
     Text { id: u32, to: u32, group: bool, text: String },
+    /// The transmit time-out, from the next transmission on.
+    Limit(Duration),
     Unknown,
 }
 
@@ -104,6 +106,8 @@ pub enum Command {
 pub struct Status {
     pub talk_group: Option<u32>,
     pub transmitting: bool,
+    /// Whole seconds left before the time-out stops this transmission, rounded up.
+    pub left: Option<u32>,
     /// The microphone is closed in a full duplex call.
     pub muted: bool,
     /// Talkgroup (or other station), source, individual call.
@@ -351,6 +355,7 @@ impl Station {
         Status {
             talk_group: talk.and_then(|t| t.group),
             transmitting: talk.is_some_and(|t| t.transmitter.active()),
+            left: talk.and_then(|t| t.transmitter.remaining(now)).map(|d| d.as_millis().div_ceil(1000) as u32),
             muted: talk.is_some_and(|t| t.transmitter.duplex() && t.muted),
             heard: self.receiver.hearing(now),
             call: self.calls.as_ref().map(Calls::view).unwrap_or_default(),
@@ -513,6 +518,11 @@ impl Station {
                     _ => say(format!("text message sent to {to}")),
                 }
                 self.note(n);
+            }
+            Command::Limit(limit) => {
+                if let Some(t) = &mut self.talk {
+                    t.transmitter.set_limit(limit);
+                }
             }
             Command::Unknown => say(if self.calls.is_some() { CALL_HELP.into() } else { "press Enter alone to talk".into() }),
         }

@@ -23,6 +23,8 @@ Updates
   author's signature. Settings can turn the looking off.
 
 The "Sound on" button beside the talk bar mutes what you receive.
+A transmission stops by itself after 60 seconds; Settings offers 30 to 180, and
+the talk button counts down.
 
 Settings > Appearance picks a colour theme. As installed it follows the computer's
 light or dark setting.

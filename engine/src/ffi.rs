@@ -4,7 +4,6 @@
 use std::ffi::{CStr, CString, c_char};
 use std::panic::{self, UnwindSafe};
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -96,7 +95,7 @@ fn start(request: &str) -> Result<Value, String> {
         talk: s.talk,
         record: folder,
         play: !s.silent,
-        limit: Duration::from_secs(60),
+        limit: settings.time_limit(),
         send,
         remember: s.remember,
     })?);
@@ -170,6 +169,8 @@ struct Preferences {
     recordings: Option<u32>,
     /// A colour theme's name, or "system".
     theme: Option<String>,
+    /// The transmit time-out in seconds.
+    timeout: Option<u32>,
 }
 
 fn callsign(text: &str) -> Result<String, String> {
@@ -213,7 +214,15 @@ fn prefer(request: &str) -> Result<Value, String> {
     if let Some(name) = p.theme {
         settings.theme = theme(&name)?;
     }
+    if let Some(seconds) = p.timeout {
+        settings.timeout = seconds.clamp(store::SHORTEST, store::LONGEST);
+    }
     store::save(&settings).map_err(|e| e.to_string())?;
+    if p.timeout.is_some()
+        && let Some(running) = engine().as_ref()
+    {
+        running.command(Command::Limit(settings.time_limit()));
+    }
     if p.recordings.is_some() {
         library()?.limit(settings.most_recordings()).map_err(|e| e.to_string())?;
     }
@@ -505,6 +514,7 @@ fn describe(s: Snapshot) -> Value {
         "recordings": library::revision(),
         "talk_group": status.talk_group,
         "transmitting": status.transmitting,
+        "left": status.left,
         "muted": status.muted,
         "heard": status.heard.map(|(group, source, private)| json!({ "group": group, "source": source, "private": private })),
         "call": {

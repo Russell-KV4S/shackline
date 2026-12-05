@@ -27,6 +27,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Mute button for received audio (section 9) | yes, from release 0.1.2 (5 December) | yes: screens, engine interface and a test of the muted output samples; **not listened to** | not applicable; **not tried** |
 | Casting received audio to a Google Cast device (section 7d) | yes, from release 0.1.2 (5 December) | yes, against a stand-in device on this computer. Searching found nine real devices on the owner's network | not applicable. **Not yet played on a real device** |
 | Colour themes, following the system by default (section 11) | yes, from release 0.1.2 (5 December) | yes: screen tests, contrast checked, screenshots of each theme from the test renderer; **not looked at in the real window** | not applicable |
+| Selectable time-out up to 180 s, with a countdown on the talk button | yes, from release 0.1.3 (5 December) | yes: against the stand-in server (stopping tried at 5 s; the 180 s figure by a unit test) and screen tests | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -108,7 +109,7 @@ Sources: the [Brew specification](https://wiki.tetrapack.online/tetra/specificat
 
 - Only with `--talk`; Enter starts and stops. The microphone is open only while transmitting.
 - Sends group transmit with a new random call identifier, one voice block per 60 ms (control octet and padding zero, as in traffic received from TetraX), then group idle. The last part block is padded with silence.
-- Stops by itself at the time-out (default 60 s), or without sending more if the server ends our call or announces another station on the group.
+- Stops by itself at the time-out (default 60 s; in the app 30, 60, 90, 120 or 180 s can be chosen, and the engine accepts 5 to 180), or without sending more if the server ends our call or announces another station on the group.
 - Will not start while another station has had voice on the group in the last 3 s. Speaker output is muted while transmitting.
 - Closing the program sends group idle first. As with brew-server, the one live transmission showed no grant or acknowledgement from TetraX to the talker.
 - Gaps in captured audio reported by the system are counted and shown after the transmission.
@@ -242,12 +243,12 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 89 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 99 checks of the app's C interface against the stand-in server |
 | `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
 | `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 38 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 41 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
@@ -288,7 +289,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - `tx_cast`: `{"cmd": "status" | "search" | "start" (address, port, name) | "stop" | "here" (on)}` gives `searching`, `devices` (`name`, `model`, `address`, `port`), `state` (`off`, `connecting`, `casting`), `device`, `here`, `problem`.
 - `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
 - `tx_start` takes `id`, `essid` (0 for none), `password`, `groups`, `talk` and `remember`; `tx_load` gives them back as saved.
-- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`).
+- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`), `timeout` (seconds, held to 5 to 180).
 - `tx_recordings`: `{"cmd": "list" | "status" | "play" (id) | "stop" | "delete" (ids) | "clear" | "combine" (ids, title) | "reveal" (id)}`. Replies give `revision`, `playing` (`id`, `at`, `of`) and `problem`; `list` adds `clips`, `on`, `most`, `folder`. `tx_poll` also gives `recordings`, the revision. Showing a file is only tried on Windows.
 - `tx_directory` works the callsign list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text)}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
 
@@ -307,7 +308,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 ### Behaviour
 
 - One connection at a time. Individual calls are always allowed.
-- Talk button and space bar (not while typing): held, or with "Hold to talk" off, pressed to start and again to stop. Neither answers a call. In full duplex a press mutes or unmutes. Losing the window's focus or opening the settings releases it. The 60 s transmit time-out applies. A latched press is let go if the engine ends the transmission, or has not begun it after ten polls (about 1 s).
+- Talk button and space bar (not while typing): held, or with "Hold to talk" off, pressed to start and again to stop. Neither answers a call. In full duplex a press mutes or unmutes. Losing the window's focus or opening the settings releases it. The transmit time-out applies (**Settings > Talk button > Time limit**, kept as `timeout`; a change takes effect from the next transmission). While transmitting, the talk button counts down the time left, filled in for the last 10 s; `tx_poll` gives it as `left`. Neither applies to a full duplex call. Whether TetraX allows a transmission as long as 180 s has not been tried. A latched press is let go if the engine ends the transmission, or has not begun it after ten polls (about 1 s).
 - The button beside the talk bar (**Sound on** / **Sound off**, amber when off) mutes received voice at once. Recording carries on; replays, the incoming-call ring and the message alert are not muted. It lasts over new logins while the program runs and is not saved. It is not the microphone mute of a full duplex call.
 - Colour themes (`app/lib/themes.dart`), chosen under **Settings > Appearance**. The default, Follow system, is Shackline's light or dark as the computer is set, and changes with it. Also Light, Dark, Solarized Light and Dark, Catppuccin Latte and Mocha, Dracula, Nord, Gruvbox and Tokyo Night, with shades moved where the originals are faint; `test/theme_test.dart` holds text to a contrast of 4.5. The window's own title bar goes by the computer's setting, not the theme.
 - "Last heard" is built by the app from the polled state: at most 200 entries, kept until the program closes or the ID changes.

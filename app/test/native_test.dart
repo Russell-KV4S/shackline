@@ -22,6 +22,9 @@ void main() {
     expect(engine.prefer({'latch': true}), containsPair('ok', true));
     expect(engine.load(), containsPair('latch', true));
 
+    expect(engine.prefer({'timeout': 180}), containsPair('ok', true));
+    expect(engine.load(), containsPair('timeout', 180));
+
     // A theme is kept by name; following the system is kept as nothing.
     expect(engine.prefer({'theme': 'tokyo-night'}), containsPair('ok', true));
     expect(engine.load(), containsPair('theme', 'tokyo-night'));

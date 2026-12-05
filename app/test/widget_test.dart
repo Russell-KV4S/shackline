@@ -15,6 +15,7 @@ class FakeBackend implements Backend {
   bool running = true;
   String? failure;
   bool transmitting = false;
+  int? left;
   Json call = {'phase': 'idle', 'peer': 0, 'duplex': false, 'theirs': false};
   Json? heard;
 
@@ -138,6 +139,7 @@ class FakeBackend implements Backend {
         'log': <String>[],
         'talk_group': null,
         'transmitting': transmitting,
+        'left': left,
         'muted': false,
         'heard': heard,
         'call': call,
@@ -411,6 +413,49 @@ void main() {
     backend.transmitting = false;
     await tester.pump(tick);
     expect(backend.commands, ['press', 'release']);
+    session.shutDown();
+  });
+
+  testWidgets('a time limit of 180 seconds can be chosen, and is saved', (tester) async {
+    final (backend, session) = await connected(tester);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle(tick);
+    await tester.ensureVisible(find.byKey(const Key('timeout')));
+    await tester.pumpAndSettle(tick);
+    await tester.tap(find.byKey(const Key('timeout')));
+    await tester.pumpAndSettle(tick);
+    await tester.tap(find.text('180 seconds').last);
+    await tester.pumpAndSettle(tick);
+    expect(backend.preferred.last, {'timeout': 180});
+    expect(session.timeout, 180);
+    session.shutDown();
+  });
+
+  testWidgets('a saved time limit is shown in the settings', (tester) async {
+    final backend = FakeBackend();
+    backend.saved = {...backend.saved, 'timeout': 120};
+    expect(Session(backend).timeout, 120);
+    expect(Session(FakeBackend()).timeout, 60);
+  });
+
+  testWidgets('the talk button counts down while transmitting', (tester) async {
+    final (backend, session) = await connected(tester);
+    final countdown = find.byKey(const Key('countdown'));
+    expect(countdown, findsNothing);
+    backend
+      ..transmitting = true
+      ..left = 180;
+    await tester.pump(tick);
+    expect(find.descendant(of: countdown, matching: find.text('3:00')), findsOneWidget);
+    backend.left = 9;
+    await tester.pump(tick);
+    expect(find.descendant(of: countdown, matching: find.text('0:09')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    backend
+      ..transmitting = false
+      ..left = null;
+    await tester.pump(tick);
+    expect(countdown, findsNothing);
     session.shutDown();
   });
 

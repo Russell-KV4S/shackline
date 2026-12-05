@@ -26,6 +26,7 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Updates from GitHub releases | Built; tried on one computer |
 | Mute button for received audio | Built |
 | Colour themes, following the computer by default | Built |
+| Selectable transmit time limit (to 180 s) with a countdown | Built; **longer limits not yet tried on TetraX** |
 | Casting received audio to a Google TV, Chromecast or Nest speaker | Built; **not yet played on a real device** |
 | Echo cancellation | None: wear a headset in full duplex |
 | Android, Linux, macOS, iOS | Not started |
@@ -53,7 +54,7 @@ To make a zip to hand to others (built apart, without the codec):
 The program is built to `.shackline\app-build\build\windows\x64\runner\Release\shackline_app.exe` in your user folder.
 
 1. The first time, press **Set up voice**. Then enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on. The **ESSID** box is optional and normally left empty: a number in it is added to your login name only, and calls still use your 7-digit ID. If the login is refused with it, clear it.
-2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop. The **Sound on** button beside the bar mutes what you receive; calls are still recorded.
+2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop, and set the time limit (30 to 180 seconds, 60 as installed); the button counts it down while you transmit. The **Sound on** button beside the bar mutes what you receive; calls are still recorded.
 3. The menu button shows or hides talkgroups and the dialler. The speech-bubble button shows or hides messages.
 4. To call a station, type its ID or callsign and press **Call** or **Full duplex call**.
 5. Stations show by callsign once the [RadioID.net](https://radioid.net) list is on your computer. Shackline fetches it when it starts and again when it is over a week old; **Settings > Callsigns** can turn that off, fetch it now, or import a `user.csv` you downloaded yourself.

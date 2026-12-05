@@ -285,6 +285,8 @@ class Session extends ChangeNotifier {
       callsign = saved['callsign'] as String? ?? '';
       menuOpen = saved['hide_menu'] != true;
       messagesOpen = saved['messages'] == true;
+      final seconds = saved['timeout'] as int? ?? 0;
+      if (seconds > 0) timeout = seconds;
       final chosen = saved['theme'] as String? ?? '';
       if (chosen.isNotEmpty) theme.value = chosen;
     } catch (e) {
@@ -338,6 +340,10 @@ class Session extends ChangeNotifier {
 
   /// Shown beside the DMR ID.
   String callsign = '';
+
+  /// The transmit time-out in seconds, and those offered.
+  int timeout = 60;
+  static const timeouts = [30, 60, 90, 120, 180];
 
   /// The colour theme's name, or "system" to follow the computer. Apart from
   /// the rest, so that only a change of theme redraws the whole app.
@@ -394,6 +400,9 @@ class Session extends ChangeNotifier {
   String? error;
   int? talkGroup;
   bool transmitting = false;
+
+  /// Seconds before the time-out ends this transmission.
+  int? left;
   bool muted = false;
   Heard? heard;
   CallState call = const CallState();
@@ -742,6 +751,11 @@ class Session extends ChangeNotifier {
     return true;
   }
 
+  void setTimeLimit(int seconds) {
+    timeout = seconds;
+    _prefer({'timeout': seconds});
+  }
+
   void setTheme(String name) {
     theme.value = name;
     _prefer({'theme': name});
@@ -888,10 +902,11 @@ class Session extends ChangeNotifier {
     final h = s['heard'] as Json?;
     final next = CallState.from(s['call'] as Json?);
     final wasOnline = online;
-    final before = (transmitting, muted, talkGroup, heard?.source, heard?.group, call.phase, call.peer, call.theirs, open);
+    final before = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, call.phase, call.peer, call.theirs, open);
 
     online = s['link'] == 'online';
     transmitting = s['transmitting'] == true;
+    left = s['left'] as int?;
     muted = s['muted'] == true;
     talkGroup = s['talk_group'] as int? ?? talkGroup;
     heard = h == null ? null : Heard(h['group'] as int, h['source'] as int, h['private'] == true);
@@ -904,7 +919,7 @@ class Session extends ChangeNotifier {
       error = s['error'] as String?;
       _closed();
     }
-    final after = (transmitting, muted, talkGroup, heard?.source, heard?.group, call.phase, call.peer, call.theirs, open);
+    final after = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, call.phase, call.peer, call.theirs, open);
     if (lines.isNotEmpty || notes.isNotEmpty || before != after || online != wasOnline) notifyListeners();
   }
 
@@ -978,6 +993,7 @@ class Session extends ChangeNotifier {
   void _clear() {
     online = false;
     transmitting = false;
+    left = null;
     muted = false;
     held = false;
     heard = null;

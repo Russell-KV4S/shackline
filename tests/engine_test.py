@@ -347,5 +347,30 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("saves the ESSID", e.call("tx_load")["essid"] == 7)
     e.call("tx_stop")
 
+    # The transmit time-out, with the shortest there is so as not to wait long.
+    check("keeps a chosen time-out", e.call("tx_prefer", {"timeout": 180})["ok"] and e.call("tx_load")["timeout"] == 180)
+    check("holds a time-out to 180 seconds", e.call("tx_prefer", {"timeout": 900})["ok"] and e.call("tx_load")["timeout"] == 180)
+    long = os.path.join(folder, "long.wav")
+    with wave.open(long, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(pcm * 4)
+    check("connects with it", e.call("tx_start", {**request, "send": long}).get("ok") is True and e.wait(lambda s: s["link"] == "online", 30))
+    check("nothing is counted down while quiet", e.poll()["left"] is None)
+    while not received.empty():
+        received.get()
+    e.command("press")
+    check("counts down from the time-out", e.wait(lambda s: s["transmitting"] and 176 <= s["left"] <= 180))
+    e.command("release")
+    until(b"\xf1\x03")
+    check("a change applies without reconnecting", e.call("tx_prefer", {"timeout": 5})["ok"])
+    e.log.clear()
+    e.command("press")
+    started = time.time()
+    check("counts down from the new one", e.wait(lambda s: s["transmitting"] and 1 <= (s["left"] or 0) <= 5))
+    idle, blocks = until(b"\xf1\x03", 15)
+    check("stops by itself at the time-out", 4.5 <= time.time() - started <= 7.5 and len([m for m in blocks if m[:2] == b"\xf2\x00"]) <= 83)
+    check("says the time-out stopped it", e.said("(time-out timer)"))
+    check("the countdown ends with it", e.wait(lambda s: not s["transmitting"] and s["left"] is None))
+    e.call("tx_stop")
+
 print(f"\n{sum(mock.checks)} of {len(mock.checks)} checks passed")
 sys.exit(0 if all(mock.checks) else 1)

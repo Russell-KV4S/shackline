@@ -2,6 +2,7 @@
 //! user asks) in the operating system's secure store.
 
 use std::path::PathBuf;
+use std::time::Duration;
 use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
@@ -45,9 +46,23 @@ pub struct Settings {
     pub manual_update: bool,
     /// The colour theme chosen, by name; empty to follow the computer.
     pub theme: String,
+    /// The transmit time-out in seconds; zero for the usual one.
+    pub timeout: u32,
 }
 
+/// The transmit time-out unless another is chosen, and the range of choice.
+pub const TIMEOUT: u32 = 60;
+pub const SHORTEST: u32 = 5;
+pub const LONGEST: u32 = 180;
+
 impl Settings {
+    pub fn time_limit(&self) -> Duration {
+        Duration::from_secs(u64::from(match self.timeout {
+            0 => TIMEOUT,
+            n => n.clamp(SHORTEST, LONGEST),
+        }))
+    }
+
     pub fn most_recordings(&self) -> u32 {
         match self.recordings {
             0 => library::KEEP,

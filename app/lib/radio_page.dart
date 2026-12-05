@@ -668,6 +668,8 @@ class _TalkButton extends StatelessWidget {
           _ => false,
         };
     final live = session.transmitting && !(duplex && session.muted);
+    // The time-out does not run in full duplex.
+    final left = live && !duplex ? session.left : null;
     final label = !enabled
         ? (call.phase == Phase.connected ? 'They are talking' : 'Cannot talk now')
         : duplex
@@ -679,7 +681,7 @@ class _TalkButton extends StatelessWidget {
     final foreground = live ? context.colours.page : (enabled ? context.colours.onStrong : context.colours.soft);
     return Semantics(
       button: true,
-      label: label,
+      label: left == null ? label : '$label, $left seconds left',
       child: Listener(
         key: const Key('talk'),
         onPointerDown: (e) {
@@ -705,7 +707,9 @@ class _TalkButton extends StatelessWidget {
                   children: [
                     Icon(live ? Icons.mic : (duplex ? Icons.mic_off : Icons.mic_none), color: foreground),
                     Text(label, style: TextStyle(color: foreground, fontSize: 22, fontWeight: FontWeight.w700)),
-                    if (enabled && !duplex)
+                    if (left != null)
+                      _Countdown(left, background: background, foreground: foreground)
+                    else if (enabled && !duplex)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
                         decoration: BoxDecoration(border: Border.all(color: foreground), borderRadius: BorderRadius.circular(3)),
@@ -717,6 +721,38 @@ class _TalkButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// What is left of the time-out. Filled in for the last ten seconds.
+class _Countdown extends StatelessWidget {
+  const _Countdown(this.seconds, {required this.background, required this.foreground});
+
+  final int seconds;
+  final Color background;
+  final Color foreground;
+
+  /// Seconds left at which it is made to stand out.
+  static const _soon = 10;
+
+  @override
+  Widget build(BuildContext context) {
+    final soon = seconds <= _soon;
+    return Container(
+      key: const Key('countdown'),
+      constraints: const BoxConstraints(minWidth: 72),
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      decoration: BoxDecoration(
+        color: soon ? foreground : null,
+        border: Border.all(color: foreground, width: 2),
+        borderRadius: BorderRadius.circular(3),
+      ),
+      child: Text(
+        '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}',
+        style: mono.copyWith(color: soon ? background : foreground, fontSize: 24, fontWeight: FontWeight.w700),
       ),
     );
   }

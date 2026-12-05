@@ -31,6 +31,8 @@ struct Over {
     to: u32,
     kind: Kind,
     started: Instant,
+    /// The time-out this transmission began with.
+    limit: Duration,
     pending: Vec<i16>,
     blocks: u32,
     peak: u16,
@@ -53,6 +55,18 @@ impl Transmitter {
     /// Our own ID.
     pub fn issi(&self) -> u32 {
         self.issi
+    }
+
+    /// Changes the time-out for transmissions begun from now on.
+    pub fn set_limit(&mut self, limit: Duration) {
+        self.limit = limit;
+    }
+
+    /// How long this transmission may still last; nothing if there is none, or in
+    /// full duplex, where only the call itself is timed.
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        let over = self.over.as_ref().filter(|o| o.kind != Kind::Duplex)?;
+        Some(over.limit.saturating_sub(now.duration_since(over.started)))
     }
 
     pub fn in_call(&self) -> bool {
@@ -92,14 +106,13 @@ impl Transmitter {
 
     fn begin(&mut self, call: CallId, to: u32, kind: Kind, now: Instant) {
         self.encoder.reset();
-        self.over = Some(Over { call, to, kind, started: now, pending: Vec::new(), blocks: 0, peak: 0 });
+        self.over = Some(Over { call, to, kind, started: now, limit: self.limit, pending: Vec::new(), blocks: 0, peak: 0 });
     }
 
     /// Takes 8 kHz audio and adds a message for every full 60 ms.
     pub fn push(&mut self, samples: &[i16], out: &mut Vec<Vec<u8>>) {
-        let limit = (self.limit.as_millis() / 60) as u32;
         let Some(over) = &mut self.over else { return };
-        let most = if over.kind == Kind::Duplex { u32::MAX } else { limit };
+        let most = if over.kind == Kind::Duplex { u32::MAX } else { (over.limit.as_millis() / 60) as u32 };
         over.pending.extend_from_slice(samples);
         let mut used = 0;
         while over.pending.len() - used >= BLOCK_SAMPLES && over.blocks < most {
@@ -118,7 +131,7 @@ impl Transmitter {
     /// Whether the time-out timer has run out, by audio sent or by the clock.
     pub fn overdue(&self, now: Instant) -> bool {
         self.over.as_ref().filter(|o| o.kind != Kind::Duplex).is_some_and(|o| {
-            u128::from(o.blocks) >= self.limit.as_millis() / 60 || now.duration_since(o.started) >= self.limit + Duration::from_secs(1)
+            u128::from(o.blocks) >= o.limit.as_millis() / 60 || now.duration_since(o.started) >= o.limit + Duration::from_secs(1)
         })
     }
 
@@ -227,6 +240,27 @@ mod tests {
         out.clear();
         assert_eq!(t.stop(&mut out).unwrap().blocks, 100);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_new_time_out_waits_for_the_next_over() {
+        let mut t = Transmitter::new(Box::new(Fake), 1, Duration::from_secs(3));
+        let (now, mut out) = (Instant::now(), Vec::new());
+        assert_eq!(t.remaining(now), None);
+        t.start(9990, [1; 16], now, &mut out);
+        t.set_limit(Duration::from_secs(180));
+        assert_eq!(t.remaining(now + Duration::from_secs(1)), Some(Duration::from_secs(2)));
+        assert_eq!(t.remaining(now + Duration::from_secs(9)), Some(Duration::ZERO));
+        t.stop(&mut out);
+        t.start(9990, [2; 16], now, &mut out);
+        assert_eq!(t.remaining(now), Some(Duration::from_secs(180)));
+        assert!(!t.overdue(now + Duration::from_secs(180)) && t.overdue(now + Duration::from_secs(181)));
+        out.clear();
+        t.push(&vec![0; 8000 * 200], &mut out);
+        assert_eq!(out.len(), 3000);
+        t.stop(&mut out);
+        t.start_duplex([3; 16], 2, now);
+        assert_eq!(t.remaining(now), None);
     }
 
     #[test]

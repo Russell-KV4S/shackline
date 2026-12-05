@@ -397,7 +397,25 @@ class _SettingsPageState extends State<SettingsPage> {
           onChanged: (hold) => session.setLatch(!hold),
         ),
         _meaning('On', 'You transmit only while you hold down the talk button or the space bar. Let go to listen.', !session.latch),
-        _meaning('Off', 'Press once to start transmitting and press again to stop. Switching to another window, opening settings and the 60 second limit also stop it.', session.latch),
+        _meaning('Off', 'Press once to start transmitting and press again to stop. Switching to another window, opening settings and the time limit also stop it.', session.latch),
+        Row(
+          spacing: 12,
+          children: [
+            const Text('Time limit'),
+            DropdownButton<int>(
+              key: const Key('timeout'),
+              value: session.timeout,
+              items: [for (final n in {...Session.timeouts, session.timeout}.toList()..sort()) DropdownMenuItem(value: n, child: Text('$n seconds'))],
+              onChanged: (n) {
+                if (n != null) session.setTimeLimit(n);
+              },
+            ),
+          ],
+        ),
+        Text(
+          'A transmission stops by itself after this long. The talk button counts down. The network may have a limit of its own. A full duplex call is not timed by this.',
+          style: TextStyle(color: context.colours.soft, fontSize: 12),
+        ),
       ];
 
   Widget _meaning(String name, String text, bool chosen) => Container(
