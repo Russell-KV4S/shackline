@@ -1,11 +1,12 @@
-# Builds the Windows app. The program contains ETSI's codec, so it is built outside
-# this project (and so outside OneDrive), in .shackline\app-build in your user folder.
-#   -Run   start the app when it is built
-param([switch]$Run)
+# Builds the Windows app outside this project (and so outside OneDrive), in
+# .shackline\app-build in your user folder. ETSI's codec is not part of the build;
+# the app sets it up on the computer it runs on.
+#   -Run    start the app when it is built
+#   -Work   build somewhere else
+param([switch]$Run, [string]$Work = (Join-Path $HOME '.shackline\app-build'))
 $ErrorActionPreference = 'Stop'
 
 $project = Split-Path $PSScriptRoot -Parent
-$work = Join-Path $HOME '.shackline\app-build'
 
 function Invoke-Step([string]$what, [scriptblock]$command) {
     Write-Host "== $what"

@@ -9,7 +9,7 @@ Read first:
 Rules:
 
 - Never write a network password into source, documents, notes or logs.
-- ETSI's codec source stays outside the project. Never copy it in, and never share or commit built programs.
+- ETSI's codec stays outside the project. Never copy it in, and never share or commit it, as source or built. Releases are made only with `tools/package-release.ps1`, which leaves it out, and are published only when the owner says so.
 - The app is named Shackline. "TetraX" is the name of someone else's network: use it only to mean that network.
 - Keep TLS certificate checking on.
 - Nothing may be transmitted without an explicit user action. New transmit features are tried on the parrot (9990) first.

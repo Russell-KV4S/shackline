@@ -1,0 +1,26 @@
+Shackline for Windows (64-bit)
+==============================
+
+An independent radio-amateur client for FreeSTAR TetraX. Not affiliated with or
+endorsed by FreeSTAR, TetraX or TetraPack. For licensed radio amateurs, for
+non-commercial use of the network. Early software: expect faults.
+
+To start
+  1. Unzip the whole folder somewhere, then run shackline_app.exe.
+     The program is not signed, so Windows may warn you: "More info", then "Run anyway".
+  2. Press "Set up voice". This is needed once. It fetches ETSI's TETRA speech codec
+     from etsi.org and the TinyCC compiler from savannah.gnu.org (about 1.3 MB), and
+     builds the codec on your computer, in .shackline\codec in your user folder.
+     The codec is ETSI's and stays under ETSI's terms. Do not pass the built file on.
+     TinyCC is by Fabrice Bellard and others, under the GNU LGPL.
+  3. Enter your DMR ID, the TetraX password and a talkgroup (9990 is the parrot).
+     Test on the parrot before talking elsewhere.
+
+What you hear and what you send is recorded in Shackline-recordings in your user
+folder (the newest 50). Settings can change that or turn it off.
+
+Source code and licence
+  Shackline is free software under the GNU General Public License, version 3
+  (LICENSE.txt). Source: https://github.com/Russell-KV4S/shackline
+  Other libraries: THIRD-PARTY-LICENSES.txt.
+  ETSI's codec is not part of Shackline and is not covered by its licence.

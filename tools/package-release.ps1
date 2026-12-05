@@ -1,0 +1,55 @@
+# Makes the Windows download: a zip of the built app, without ETSI's codec (each
+# user's computer builds that; see SHACKLINE-CODEC-STUDY.md). It publishes nothing.
+param([string]$Version = "0.1.0")
+$ErrorActionPreference = 'Stop'
+
+$project = Split-Path $PSScriptRoot -Parent
+# Built apart from the everyday build, so that an open Shackline is not in the way.
+$work = Join-Path $HOME '.shackline\release-build'
+$program = Join-Path $work 'build\windows\x64\runner\Release'
+$out = Join-Path $HOME '.shackline\release'
+$name = "Shackline-$Version-windows-x64"
+$stage = Join-Path $out $name
+$zip = "$stage.zip"
+
+# Keep the folders of the person building out of what is handed to others.
+# (This form of the flags allows spaces in the folder names.)
+$before = $env:CARGO_ENCODED_RUSTFLAGS
+$env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$project=shackline", "--remap-path-prefix=$HOME=home" -join [char]0x1f
+try { & (Join-Path $PSScriptRoot 'build-app.ps1') -Work $work } finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
+
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force $stage | Out-Null
+Copy-Item (Join-Path $program 'shackline_app.exe'), (Join-Path $program 'shackline_engine.dll'), (Join-Path $program 'flutter_windows.dll') $stage
+Copy-Item (Join-Path $program 'data') $stage -Recurse
+
+# The Visual C++ runtime, which a computer without developer tools may lack.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$studio = & $vswhere -latest -products * -property installationPath
+$runtime = Get-ChildItem (Join-Path $studio 'VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT') -Directory | Sort-Object FullName | Select-Object -Last 1
+if (-not $runtime) { throw 'the Visual C++ runtime to include was not found' }
+foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { Copy-Item (Join-Path $runtime.FullName $dll) $stage }
+
+Copy-Item (Join-Path $project 'LICENSE') (Join-Path $stage 'LICENSE.txt')
+Copy-Item (Join-Path $PSScriptRoot 'release-readme.txt') (Join-Path $stage 'READ-ME-FIRST.txt')
+
+# The licences of the Rust libraries inside the engine. Flutter's own list is in data.
+Push-Location $project
+try { $meta = cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json } finally { Pop-Location }
+$notices = [Collections.Generic.List[string]]::new()
+$notices.Add("Rust libraries used by Shackline's engine, with their licences.`r`n")
+foreach ($p in $meta.packages | Where-Object { $_.source } | Sort-Object name, version) {
+    $notices.Add("`r`n" + ('=' * 70) + "`r`n$($p.name) $($p.version): $($p.license)`r`n$($p.repository)`r`n")
+    $texts = Get-ChildItem (Split-Path $p.manifest_path -Parent) -File | Where-Object { $_.Name -match '^(LICEN[SC]E|COPYING|NOTICE)' }
+    foreach ($t in $texts) { $notices.Add("`r`n--- $($t.Name)`r`n" + (Get-Content $t.FullName -Raw)) }
+}
+Set-Content (Join-Path $stage 'THIRD-PARTY-LICENSES.txt') ($notices -join '') -Encoding utf8
+
+# Nothing of ETSI's may be inside.
+$wrong = Get-ChildItem $stage -Recurse -File | Where-Object { $_.Name -match 'etsi|shackline_codec|\.(c|h|tab|zip)$' }
+if ($wrong) { throw "these must not be in a release: $($wrong.FullName -join ', ')" }
+
+if (Test-Path $zip) { Remove-Item $zip -Force }
+Compress-Archive -Path $stage -DestinationPath $zip
+"Release: $zip"
+"SHA-256: $((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())"

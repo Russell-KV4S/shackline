@@ -174,6 +174,8 @@ Still to prove:
 
 **In the application (4 December 2026):** the decoder is built into the program from a copy of the source kept outside the project, with `Word32` as `int` and short global names renamed. Its recordings of speech sent through a stand-in server are identical, sample for sample, to ETSI's unmodified decoder. The encoder is now built in too; with both sides running together, and again after a reset, it matches ETSI's programs bit for bit. Against TetraX on 4 December, live calls were received and a microphone transmission to the parrot returned sounding good. The conformance test of EN 300 395-4 has still not been run.
 
+**Releases (4 December 2026):** the codec is no longer built into Shackline. Each user's computer fetches it from ETSI and builds it with TinyCC (specification, section 8), so a download of Shackline holds none of ETSI's code. This is how the community installer in section 5 works too. It does not settle ETSI's terms for the user's own use, and the patent position is as above. The enquiry above, expanded, was sent to ETSI the same day.
+
 ## 9. Not covered
 
 - EN 300 395-4 (conformance testing): located on ETSI's site, not read.

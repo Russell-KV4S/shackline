@@ -1790,8 +1790,9 @@ dependencies = [
 name = "shackline-codec"
 version = "0.1.0"
 dependencies = [
- "cc",
+ "sha2",
  "shackline-core",
+ "ureq",
 ]
 
 [[package]]

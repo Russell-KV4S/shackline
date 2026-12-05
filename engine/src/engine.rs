@@ -19,6 +19,8 @@ use shackline_core::voice::Receiver;
 use crate::station::{Command, Sinks, Station, Status, Talk};
 use crate::{audio, record, replay, say, set_log_sink, store};
 
+/// Why nothing connects before the codec is built.
+pub const NO_VOICE: &str = "voice is not set up yet";
 /// Most messages kept for an interface that is slow to ask.
 const LOG: usize = 500;
 /// How long a new connection waits for the previous one to let go of the codec.
@@ -160,6 +162,9 @@ impl Drop for End {
 }
 
 fn codec(stop: &AtomicBool) -> Result<Option<(Decoder, Encoder)>, String> {
+    if !shackline_codec::ready() {
+        return Err(NO_VOICE.into());
+    }
     let until = Instant::now() + PREVIOUS;
     while !stop.load(Ordering::Relaxed) {
         if let (Some(decoder), Some(encoder)) = (Decoder::new(), Encoder::new()) {

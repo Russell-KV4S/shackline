@@ -4,7 +4,7 @@ An independent radio-amateur client for **FreeSTAR TetraX**: talk on talkgroups,
 
 Shackline is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack. It is for licensed radio amateurs, for non-commercial use of the network.
 
-**Work in progress.** Windows only so far. There are no downloads: you build it yourself, because the speech codec belongs to ETSI (see below).
+**Work in progress.** Windows only so far. No download has been published yet.
 
 ## State
 
@@ -18,15 +18,11 @@ Shackline is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack. I
 | Echo cancellation | None: wear a headset in full duplex |
 | Android, Linux, macOS, iOS | Not started |
 
-## Before you build: the codec
+## The voice codec
 
-Voice uses ETSI's TETRA ACELP reference code (EN 300 395-2). It is **not** in this repository. A script downloads it from ETSI to your user folder:
+Voice uses ETSI's TETRA ACELP reference code (EN 300 395-2). It is **not** in this repository or in the built program. Each computer builds it once: press **Set up voice** in the app (or run the command line program with `--setup-voice`). That fetches the code from etsi.org and, on Windows, the [TinyCC](https://bellard.org/tcc/) compiler from savannah.gnu.org (about 1.3 MB together), checks both against known checksums, builds the codec in `.shackline\codec` in your user folder, and keeps it only if its output is exactly what ETSI's code gives.
 
-```powershell
-.\tools\fetch-codec.ps1
-```
-
-Permission to distribute programs containing it has not been established, so **do not share built programs**. See [SHACKLINE-CODEC-STUDY.md](SHACKLINE-CODEC-STUDY.md).
+Permission to distribute the codec has not been established, so **do not pass the built codec on**. See [SHACKLINE-CODEC-STUDY.md](SHACKLINE-CODEC-STUDY.md).
 
 ## The Windows app
 
@@ -36,9 +32,15 @@ You need Rust, Visual Studio with the C++ workload, and Flutter.
 .\tools\build-app.ps1 -Run
 ```
 
+To make a zip to hand to others (built apart, without the codec):
+
+```powershell
+.\tools\package-release.ps1
+```
+
 The program is built to `.shackline\app-build\build\windows\x64\runner\Release\shackline_app.exe` in your user folder.
 
-1. Enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on.
+1. The first time, press **Set up voice**. Then enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on.
 2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop.
 3. The menu button shows or hides talkgroups and the dialler. The speech-bubble button shows or hides messages.
 4. To call a station, type its ID or callsign and press **Call** or **Full duplex call**.
@@ -56,7 +58,7 @@ FreeSTAR may text you a personal password on first login, so **remove it before 
 cargo run --release -p shackline-cli -- --id 1234567 --talk 9990 --minutes 15
 ```
 
-`--help` lists the options. The password is asked for and not saved. Nothing is transmitted without `--talk`, `--calls` or `--call`. Test on the parrot (9990) before talking elsewhere.
+Run it once with `--setup-voice` first. `--help` lists the options. The password is asked for and not saved. Nothing is transmitted without `--talk`, `--calls` or `--call`. Test on the parrot (9990) before talking elsewhere.
 
 ## Tests
 
@@ -75,12 +77,12 @@ The other tests run against a stand-in server in `tests` and need reference file
 | Folder | Content |
 |---|---|
 | `core` | Protocol, login, connection, text messages and call handling |
-| `codec` | Builds ETSI's codec from outside the project |
+| `codec` | Fetches, builds and loads ETSI's codec on the user's computer |
 | `engine` | Audio, recordings, settings; the app's C interface |
 | `cli` | The command line program |
 | `app` | The Flutter app |
 | `tests` | The stand-in server and the tests that use it |
-| `tools` | Fetch the codec, build the app, draw the icon |
+| `tools` | Build the app, package a release, draw the icon |
 
 Documents: [specification](SHACKLINE-PROJECT-SPEC.md), [plan](SHACKLINE-PLAN.md), [codec study](SHACKLINE-CODEC-STUDY.md), [notes for AI assistants](AGENTS.md).
 

@@ -11,10 +11,11 @@ use serde_json::{Value, json};
 use shackline_core::call::Phase;
 use shackline_core::text::Note;
 
-use crate::engine::{Engine, Link, Options, Snapshot};
+use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
 use crate::library::{Clip, Library};
-use crate::{directory, library, record, replay, store};
+use crate::{directory, library, record, replay, store, voice};
+use shackline_codec::Step;
 
 const SERVER: &str = "https://tetra.freestar.network";
 
@@ -66,6 +67,9 @@ struct Start {
 
 fn start(request: &str) -> Result<Value, String> {
     let s: Start = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    if !shackline_codec::ready() {
+        return Err(NO_VOICE.into());
+    }
     let password = if s.password.is_empty() {
         store::password(s.id).ok_or("a password is needed")?
     } else {
@@ -344,6 +348,33 @@ fn recordings(request: &str) -> Result<Value, String> {
     Ok(value)
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Voice {
+    Status,
+    /// Fetch what is needed and build the codec.
+    Setup,
+}
+
+fn speech(request: &str) -> Result<Value, String> {
+    let request: Voice = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    if matches!(request, Voice::Setup) {
+        voice::set_up();
+    }
+    let s = voice::status();
+    Ok(json!({
+        "ready": s.ready,
+        "busy": s.busy.map(|step| match step {
+            Step::Compiler => "compiler",
+            Step::Source => "source",
+            Step::Building => "building",
+            Step::Checking => "checking",
+        }),
+        "problem": s.problem,
+        "folder": shackline_codec::folder().map(|f| f.display().to_string()),
+    }))
+}
+
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Idle => "idle",
@@ -449,6 +480,17 @@ pub unsafe extern "C" fn tx_recordings(request: *const c_char) -> *mut c_char {
     // SAFETY: passed on from the caller.
     let request = unsafe { read(request) };
     reply(move || recordings(request?))
+}
+
+/// The voice codec: whether it is there, and building it.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_voice(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || speech(request?))
 }
 
 /// The state of the connection, and new messages.

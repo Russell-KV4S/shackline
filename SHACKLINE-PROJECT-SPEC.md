@@ -17,6 +17,8 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Text messages: send, delivery state (section 7a) | yes | yes, against the stand-in server | **no** |
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
+| Voice set-up on the user's computer (section 8) | yes | yes, from local copies of the two archives; the app's own download **not tried** | not applicable |
+| Release zip without the codec (section 8) | yes, not published | starts on this PC; **not tried on another computer** | not applicable |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
@@ -32,11 +34,11 @@ Platforms: Windows x64 only so far.
 | Folder | Content |
 |---|---|
 | `core` (`shackline-core`) | `proto` messages, `client` login and connection, `sds` text, `voice` call reception, `call` individual calls, `transmit` push-to-talk. No interface or audio device code |
-| `codec` (`shackline-codec`) | ETSI speech coder and decoder behind the `SpeechEncoder` and `SpeechDecoder` traits |
+| `codec` (`shackline-codec`) | Builds and loads ETSI's speech coder and decoder (section 8), behind the `SpeechEncoder` and `SpeechDecoder` traits |
 | `engine` (`shackline-engine`) | `audio` playback and microphone, `record` WAV files, `library` the app's recordings, `replay` playing them, `station` ties calls to them and acts on commands, `engine` runs a connection on its own thread, `store` settings and password, `ffi` the C interface |
 | `cli` (`shackline`) | Command line program |
 | `app` | Flutter interface (section 11); `tools/build-app.ps1` builds it outside the project |
-| `tools/fetch-codec.ps1` | Places ETSI's source outside the project |
+| `tools/package-release.ps1` | Makes the release zip (section 8) |
 | `tests` | Stand-in server (`mock_server.py`) and the tests that use it |
 | `codec-test` | Stage 0 codec experiments and audio samples |
 
@@ -177,13 +179,20 @@ Modelled on the replay in the owner's NodeX app. **Not yet tried on TetraX.**
 - Screen: a replay button on the top bar (and on the login screen), with a dot while something received has not been replayed; "Last received" with one button; All / Received / Sent; per recording play, show the file, delete; select to combine or delete; **Clear** asks first.
 - Code: `engine/src/library.rs`, `engine/src/replay.rs`, `app/lib/recordings.dart`. The files hold other people's voices: never commit them.
 
-## 8. Codec build
+## 8. The codec and releases
 
-- Source: ETSI's `C-CODE`, expected in `.shackline\etsi-codec\C-CODE` in the user folder, or `SHACKLINE_CODEC_DIR`. Not part of this project.
-- The build works on copies: lower case file names, `Word32` changed from `long` to `int`, short global names (such as `round`) renamed so they cannot replace C library functions.
+Shackline holds none of ETSI's code, as source or compiled (since 4 December 2026). It is built on each user's computer and loaded while the program runs.
+
+- Set-up (**Set up voice** in the app, `--setup-voice` on the command line): fetch `en_30039502v010303p0.zip` from etsi.org and, on Windows, `tcc-0.9.27-win64-bin.zip` (TinyCC, LGPL, 2017) from download.savannah.gnu.org; both must match SHA-256 values in `codec/src/setup.rs` (the compiler's site publishes none: it is that of the copy tested). Unpacked with Windows' `tar.exe`.
+- The build works on copies: lower case file names, `Word32` changed from `long` to `int`, short global names (such as `round`) renamed so they cannot replace C library functions. The two variables both sides declare are defined once, and `codec/shim.c` keeps a value for each side and exports four functions.
+- The library goes to `.shackline\codec\v1` in the user folder (`SHACKLINE_CODEC_HOME` moves it). It is kept only if a made-up signal through coder and decoder gives the expected checksum, which TinyCC and Visual Studio builds both produce. The rest of the work folder is deleted.
+- TinyCC's build matched ETSI's own programs on all 465 reference frames, coder and decoder, twice with a reset between.
 - Reference state is global: one encoder and one decoder per program, and their calls take turns under one lock.
-- The two variables both sides declare are defined once in the build copy, and `shim.c` keeps a value for each side.
-- **Do not share built programs** until ETSI has confirmed the terms.
+- Until the codec is there the app will not connect, and says why.
+- `SHACKLINE_CODEC_DOWNLOADS` names a folder holding the two archives, to set up without the network (still checked).
+- Release: `tools/package-release.ps1` builds in `.shackline\release-build` and writes `.shackline\release\Shackline-<version>-windows-x64.zip`: the app, the engine, Flutter, the Visual C++ runtime, licences and a read-me. It refuses to include codec or source files, and builds with the builder's folder names mapped away. It publishes nothing. The program is not signed.
+- Not tried: the download from ETSI and savannah by the program itself; another computer; antivirus software's view of a program that compiles code; user folder names outside the Windows code page; Linux and macOS (which would use the system's `cc`).
+- **Do not pass the built codec on** until ETSI has confirmed the terms. An enquiry was sent to ETSI on 4 December 2026.
 
 ## 9. Tests
 
@@ -191,13 +200,16 @@ Modelled on the replay in the owner's NodeX app. **Not yet tried on TetraX.**
 |---|---|
 | `cargo test` | Message parsing, text decoding, voice block layout, control bits, call handling, individual calls, transmission, typed commands, resampler |
 | `python -I tests\call_test.py <shackline.exe> <reference folder>` | 60 checks of individual calls, with the stand-in server as the other station |
-| `cargo test -p shackline-codec -- --ignored` | Coder and decoder identical to ETSI's programs, run together and after reset (needs `SHACKLINE_TEST_PCM`, `_SER`, `_OUT`) |
+| `cargo test -p shackline-codec -- --ignored identical` | Coder and decoder identical to ETSI's programs, run together and after reset (needs `SHACKLINE_TEST_PCM`, `_SER`, `_OUT`) |
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 25 checks: login, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
 | `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 84 checks of the app's C interface against the stand-in server |
+| `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 27 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 28 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+
+All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
 The voice test needs the reference programs and encoded speech made by `codec-test\test_codec.py`. Add `--play` for a one-second playback check. The stand-in server reflects our reading of the protocol, not TetraX itself.
 
@@ -228,10 +240,11 @@ The voice test needs the reference programs and encoded speech made by `codec-te
 
 ### Engine interface
 
-The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
+The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
 
 - Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`).
 - `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
+- `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
 - `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once).
 - `tx_recordings`: `{"cmd": "list" | "status" | "play" (id) | "stop" | "delete" (ids) | "clear" | "combine" (ids, title) | "reveal" (id)}`. Replies give `revision`, `playing` (`id`, `at`, `of`) and `problem`; `list` adds `clips`, `on`, `most`, `folder`. `tx_poll` also gives `recordings`, the revision. Showing a file is only tried on Windows.
 - `tx_directory` works the callsign list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text)}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
@@ -255,6 +268,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - "Last heard" is built by the app from the polled state: at most 200 entries, kept until the program closes or the ID changes.
 - Changing the set of talkgroups logs in again (leaving a group without that has not been checked against the protocol).
 - Settings are in `%APPDATA%\Shackline\settings.json`. The password is saved only on request, in Windows Credential Manager, and only after the server has accepted it. Settings and a password saved under the old name "TetraX" are carried over (settings checked; moving the password not tested).
-- The built app holds ETSI's codec, so it is built in `.shackline\app-build` in the user folder, outside the project. **Do not share builds.**
+- The app is built in `.shackline\app-build` in the user folder, outside the project. The codec is not in it (section 8).
+- Until voice is set up, the login screen shows a **Set up voice first** panel and **Connect** is off.
 - The server is now sent `shackline-terminal/<version>` as User-Agent. TetraX has only been seen with the old string.
 - Not yet: Android, an installer, choice of audio devices, echo cancellation, ESSID.

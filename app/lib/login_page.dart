@@ -73,6 +73,7 @@ class _LoginPageState extends State<LoginPage> {
                       Text('Shackline is independent and not affiliated with them.', style: TextStyle(color: Palette.soft, fontSize: 12)),
                     ],
                   ),
+                  if (!session.voice.ready) _voice(session),
                   if (session.error != null)
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -117,8 +118,8 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                   _option('Remember the password', "Kept in the system's secure store. Shackline then connects as it starts.", _remember, (v) => _remember = v),
                   FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: Palette.text, minimumSize: const Size.fromHeight(48)),
-                    onPressed: _connect,
+                    style: FilledButton.styleFrom(backgroundColor: Palette.text, minimumSize: const Size.fromHeight(48), disabledBackgroundColor: Palette.rule, disabledForegroundColor: Palette.soft),
+                    onPressed: session.voice.ready ? _connect : null,
                     child: const Text('Connect'),
                   ),
                   if (session.remember && session.hasPassword)
@@ -134,6 +135,45 @@ class _LoginPageState extends State<LoginPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  static const _steps = {
+    'compiler': 'Fetching the compiler…',
+    'source': "Fetching ETSI's codec…",
+    'building': 'Building the codec…',
+    'checking': 'Checking it…',
+  };
+
+  /// Shown until the codec is on this computer. Nothing can be heard or said before.
+  Widget _voice(Session session) {
+    final voice = session.voice;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: Palette.blueWash, border: Border.all(color: Palette.blue), borderRadius: BorderRadius.circular(4)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          const Text('Set up voice first', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          const Text(
+            "TETRA speech needs ETSI's codec, which Shackline may not include. This fetches it from etsi.org, "
+            'with the small TinyCC compiler from savannah.gnu.org (about 1.3 MB together), and builds it on this computer. '
+            'It is needed once.',
+          ),
+          const Text("The codec is ETSI's and stays under ETSI's terms. Do not pass the built file on.", style: TextStyle(color: Palette.soft, fontSize: 12)),
+          if (voice.problem != null) Text('That did not work: ${voice.problem}', style: const TextStyle(color: Palette.red)),
+          if (voice.busy != null) ...[
+            Text(_steps[voice.busy] ?? 'Working…'),
+            const LinearProgressIndicator(color: Palette.blue, backgroundColor: Palette.rule),
+          ] else
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Palette.blue, minimumSize: const Size.fromHeight(44)),
+              onPressed: session.setUpVoice,
+              child: Text(voice.problem == null ? 'Set up voice' : 'Try again'),
+            ),
+        ],
       ),
     );
   }

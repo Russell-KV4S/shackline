@@ -1,6 +1,12 @@
-/* The only entry points the Rust code uses. Calls must not overlap. */
+/* The only entry points of the codec library. Calls must not overlap. */
 #include <string.h>
 #include "source.h"
+
+#ifdef _WIN32
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT __attribute__((visibility("default")))
+#endif
 
 extern Word16 *new_speech;
 extern Word16 last_ener_cod, last_ener_pit;
@@ -8,7 +14,7 @@ extern Word16 last_ener_cod, last_ener_pit;
 /* The coder and the decoder each need their own copy of these two. */
 static Word16 coder_cod, coder_pit, decoder_cod, decoder_pit;
 
-void shackline_decoder_reset(void)
+EXPORT void shackline_decoder_reset(void)
 {
     Init_Decod_Tetra();
     decoder_cod = last_ener_cod;
@@ -16,7 +22,7 @@ void shackline_decoder_reset(void)
 }
 
 /* bits: 137 values of 0 or 1. out: 240 samples. */
-void shackline_decode(const unsigned char *bits, int bad, short *out)
+EXPORT void shackline_decode(const unsigned char *bits, int bad, short *out)
 {
     Word16 serial[138], parm[24];
     int i;
@@ -33,7 +39,7 @@ void shackline_decode(const unsigned char *bits, int bad, short *out)
     decoder_pit = last_ener_pit;
 }
 
-void shackline_coder_reset(void)
+EXPORT void shackline_coder_reset(void)
 {
     Init_Pre_Process();
     Init_Coder_Tetra();
@@ -42,7 +48,7 @@ void shackline_coder_reset(void)
 }
 
 /* samples: 240. bits: receives 137 values of 0 or 1. */
-void shackline_encode(const short *samples, unsigned char *bits)
+EXPORT void shackline_encode(const short *samples, unsigned char *bits)
 {
     Word16 serial[138], parm[23], synthesis[240];
     int i;

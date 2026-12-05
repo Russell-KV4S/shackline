@@ -124,6 +124,8 @@ url = f"http://127.0.0.1:{mock.serve()}"
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     os.environ["SHACKLINE_DATA_DIR"] = os.path.join(folder, "data")
+    # The codec built for this account (shackline --setup-voice) is used from where it is.
+    os.environ.setdefault("SHACKLINE_CODEC_HOME", os.path.join(os.environ["USERPROFILE"], ".shackline", "codec"))
     os.environ["USERPROFILE"] = folder
     os.environ["SHACKLINE_SILENT_REPLAY"] = "1"
     wav = os.path.join(folder, "say.wav")

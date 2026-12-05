@@ -1,7 +1,7 @@
 # Private working notes
 SHACKLINE-PROJECT-MEMORY.md
 
-# Builds and tool folders. Built programs hold ETSI's codec: never commit them.
+# Builds and tool folders. The built codec is ETSI's: never commit it.
 target/
 .cargo/
 app/build/

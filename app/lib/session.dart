@@ -97,6 +97,18 @@ class Person {
 }
 
 /// How the callsign list stands.
+/// Whether the voice codec is on this computer, and how setting it up is going.
+class Voice {
+  const Voice({this.ready = false, this.busy, this.problem});
+
+  factory Voice.from(Json j) => Voice(ready: j['ready'] == true, busy: j['busy'] as String?, problem: j['problem'] as String?);
+
+  final bool ready;
+  /// The step under way: compiler, source, building or checking.
+  final String? busy;
+  final String? problem;
+}
+
 class Listing {
   const Listing({this.count = 0, this.updated, this.busy, this.problem, this.auto = true});
 
@@ -184,12 +196,14 @@ class Session extends ChangeNotifier {
     } catch (e) {
       error = 'Cannot read the settings: $e';
     }
+    _askVoice({'cmd': 'status'});
     _askList({'cmd': 'status'});
     refreshRecordings();
   }
 
   static const _every = Duration(milliseconds: 100);
   static const _listEvery = Duration(milliseconds: 500);
+  static const _voiceEvery = Duration(milliseconds: 300);
   static const _replayEvery = Duration(milliseconds: 100);
   static const _ringEvery = Duration(seconds: 3);
   static const _logLength = 500;
@@ -233,6 +247,9 @@ class Session extends ChangeNotifier {
 
   // The callsign list.
   Listing listing = const Listing();
+
+  Voice voice = const Voice();
+  Timer? _voiceTimer;
   int _revision = 0;
   final Map<int, Person?> _people = {};
   Timer? _listTimer;
@@ -459,7 +476,7 @@ class Session extends ChangeNotifier {
   /// Connects at once if the ID and password are already saved, so that the
   /// login screen is only needed when something is missing.
   void connectSaved() {
-    if (open || id < 1000000 || !remember || !hasPassword) return;
+    if (!voice.ready || open || id < 1000000 || !remember || !hasPassword) return;
     connect(id: id, groups: groups, talk: talkGroup, remember: remember);
   }
 
@@ -476,6 +493,21 @@ class Session extends ChangeNotifier {
     _closed();
     // Whatever was being heard has just been saved.
     refreshRecordings();
+    notifyListeners();
+  }
+
+  /// Fetches ETSI's codec and a compiler, and builds the codec on this computer.
+  void setUpVoice() => _askVoice({'cmd': 'setup'});
+
+  void _askVoice(Json request) {
+    final reply = _guard(() => backend.voice(request));
+    if (reply != null) voice = Voice.from(reply);
+    if (voice.busy != null) {
+      _voiceTimer ??= Timer.periodic(_voiceEvery, (_) => _askVoice({'cmd': 'status'}));
+    } else {
+      _voiceTimer?.cancel();
+      _voiceTimer = null;
+    }
     notifyListeners();
   }
 
@@ -610,6 +642,8 @@ class Session extends ChangeNotifier {
     _replayTimer = null;
     _listTimer?.cancel();
     _listTimer = null;
+    _voiceTimer?.cancel();
+    _voiceTimer = null;
     _timer?.cancel();
     _timer = null;
     _ring?.cancel();

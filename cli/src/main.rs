@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use shackline_codec::{Decoder, Encoder};
+use shackline_codec::{Decoder, Encoder, Step};
 use shackline_core::call::Calls;
 use shackline_core::client::{self, Config, Stats};
 use shackline_core::text::Texts;
@@ -37,6 +37,7 @@ usage: shackline --id <7 digit DMR ID> [options]
   --no-save          do not record calls
   --no-play          do not play calls
   --password-stdin   read the password from standard input instead of asking
+  --setup-voice      fetch and build the voice codec, then stop (needed once)
 
 The password is asked for at start-up and is not saved anywhere. Calls are\nplayed and recorded. Nothing is transmitted without --talk, --calls or --call.\nCtrl+C stops.";
 
@@ -172,7 +173,38 @@ fn summary(stats: &Stats, ran: Duration) -> String {
     )
 }
 
+fn setup_voice() -> ExitCode {
+    let result = shackline_codec::set_up(&mut |step| {
+        say(
+            match step {
+                Step::Compiler => "fetching the compiler",
+                Step::Source => "fetching ETSI's codec source",
+                Step::Building => "building the codec",
+                Step::Checking => "checking it",
+            }
+            .into(),
+        )
+    });
+    match result {
+        Ok(()) => {
+            say(format!("voice is set up in {}", shackline_codec::folder().unwrap_or_default().display()));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            say(e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    if std::env::args().any(|a| a == "--setup-voice") {
+        return setup_voice();
+    }
+    if !shackline_codec::ready() {
+        eprintln!("voice is not set up yet: run with --setup-voice first");
+        return ExitCode::FAILURE;
+    }
     let mut options = match options() {
         Ok(o) => o,
         Err(e) => {

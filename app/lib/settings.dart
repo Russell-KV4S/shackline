@@ -99,7 +99,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   _section('About', const [
                     Text('Shackline is an independent program that works with FreeSTAR TetraX. It is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack.'),
                     Text('Names and callsigns come from the RadioID.net list of registered users.'),
-                    Text("Its own code is licensed GPL-3.0. Speech uses ETSI's TETRA codec, which is not part of Shackline.", style: TextStyle(color: Palette.soft, fontSize: 13)),
+                    Text("Its own code is licensed GPL-3.0. Speech uses ETSI's TETRA codec, which is not part of Shackline: it is built on this computer.", style: TextStyle(color: Palette.soft, fontSize: 13)),
                   ]),
                 ],
               ),

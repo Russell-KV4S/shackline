@@ -49,6 +49,19 @@ class FakeBackend implements Backend {
     return {...listing, 'count': listed.length, 'revision': 1, 'updated': null};
   }
 
+  /// The voice codec: there unless a test says otherwise.
+  Json speech = {'ready': true, 'busy': null, 'problem': null};
+  final setups = <Json>[];
+
+  @override
+  Json voice(Json request) {
+    if (request['cmd'] == 'setup') {
+      setups.add(request);
+      speech = {'ready': false, 'busy': 'building', 'problem': null};
+    }
+    return speech;
+  }
+
   /// Recordings, and what was asked of them.
   List<Json> clips = [];
   Json? playing;
@@ -655,6 +668,40 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(backend.preferred.last, {'record': false});
+    session.shutDown();
+  });
+
+  testWidgets('sets up voice before it will connect', (tester) async {
+    final backend = FakeBackend()
+      ..speech = {'ready': false, 'busy': null, 'problem': null}
+      ..saved = {'id': 1234567, 'groups': [9990], 'talk': 9990, 'remember': true, 'has_password': true};
+    final session = Session(backend);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    await tester.pump(tick);
+    // Not even on startup, with everything else known.
+    expect(backend.started, isEmpty);
+    expect(find.text('Set up voice first'), findsOneWidget);
+    await tester.ensureVisible(find.text('Connect'));
+    await tester.tap(find.text('Connect'));
+    await tester.pump(tick);
+    expect(backend.started, isEmpty);
+    await tester.ensureVisible(find.text('Set up voice'));
+    await tester.tap(find.text('Set up voice'));
+    await tester.pump(tick);
+    expect(backend.setups, hasLength(1));
+    expect(find.text('Building the codec…'), findsOneWidget);
+    backend.speech = {'ready': false, 'busy': null, 'problem': 'no network'};
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('That did not work: no network'), findsOneWidget);
+    await tester.ensureVisible(find.text('Try again'));
+    await tester.tap(find.text('Try again'));
+    backend.speech = {'ready': true, 'busy': null, 'problem': null};
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Set up voice first'), findsNothing);
+    await tester.ensureVisible(find.text('Connect'));
+    await tester.tap(find.text('Connect'));
+    await tester.pump(tick);
+    expect(backend.started, hasLength(1));
     session.shutDown();
   });
 }
