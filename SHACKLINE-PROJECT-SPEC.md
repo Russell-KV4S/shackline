@@ -20,7 +20,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
 | Voice set-up on the user's computer (section 8) | yes | yes; on 4 December the owner's use of the button built it, downloading from both sites | not applicable |
-| Updating itself from GitHub releases (section 8a) | yes, from 0.1.1 | yes, against a stand-in site on this computer | not applicable; **not tried on another computer** |
+| Updating itself from GitHub releases (section 8a) | yes, from 0.1.1 | yes, against a stand-in site; and on 5 December a throwaway copy told it was 0.1.0 fetched the published 0.1.1 from GitHub, installed it and started again, with a script in place of the button presses | not applicable; **not tried on another computer, nor with the buttons in the real window** |
 | Release zip without the codec (section 8) | yes; 0.1.0 published 4 December | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | yes: the owner reports it tested, 4 December; no output captured |
 | Optional ESSID suffix at login (section 3) | yes, from release 0.1.1 (5 December) | yes, against the stand-in server | **no** |
