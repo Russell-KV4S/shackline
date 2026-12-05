@@ -18,7 +18,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
 | Voice set-up on the user's computer (section 8) | yes | yes; on 4 December the owner's use of the button built it, downloading from both sites | not applicable |
-| Release zip without the codec (section 8) | yes, not published | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
+| Release zip without the codec (section 8) | yes; 0.1.0 published 4 December | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |

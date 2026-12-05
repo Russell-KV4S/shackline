@@ -4,7 +4,11 @@ An independent radio-amateur client for **FreeSTAR TetraX**: talk on talkgroups,
 
 Shackline is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack. It is for licensed radio amateurs, for non-commercial use of the network.
 
-**Work in progress.** Windows only so far. No download has been published yet.
+**Work in progress.** Windows only so far.
+
+## Download
+
+Get the Windows (64-bit) zip from [Releases](https://github.com/Russell-KV4S/shackline/releases). Unzip the whole folder, run `shackline_app.exe` and press **Set up voice** (see below). The program is not signed, so Windows may warn you: **More info**, then **Run anyway**. `READ-ME-FIRST.txt` in the zip says the rest.
 
 ## State
 
