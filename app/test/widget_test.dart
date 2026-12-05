@@ -471,7 +471,7 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle(tick);
     expect(tester.getTopLeft(find.text('Support Shackline')).dy, lessThan(tester.getTopLeft(find.text('Login')).dy));
-    expect(find.textContaining('free and open source'), findsOneWidget);
+    expect(find.textContaining('build in my spare time'), findsOneWidget);
     expect(opened, isEmpty);
     await tester.tap(find.byKey(const Key('coffee')));
     await tester.pump(tick);

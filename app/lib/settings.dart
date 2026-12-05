@@ -152,7 +152,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _support() => [
-        const Text('Shackline is free and open source. If you find it useful, you can buy me a coffee to help with its development. It is entirely optional and changes nothing in the app.'),
+        const Text("Shackline is a free, open source ham radio project that I build in my spare time. If you're enjoying it, a coffee helps keep it going. It's completely optional, and every feature is yours either way. 73!"),
         Center(
           child: Semantics(
             button: true,
