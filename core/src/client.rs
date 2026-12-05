@@ -26,6 +26,9 @@ pub struct Config {
     /// For example `https://tetra.freestar.network`. Plain `http` is accepted for this computer only.
     pub server: String,
     pub issi: u32,
+    /// Optional two-digit ESSID suffix, 1 to 99, added to the login name only. The
+    /// ISSI that is registered, called and heard stays the seven-digit ID.
+    pub essid: Option<u8>,
     pub password: String,
     pub groups: Vec<u32>,
     /// Log the octets of individual call control, both ways.
@@ -33,6 +36,16 @@ pub struct Config {
     pub ping_every: Duration,
     /// The link is treated as dead if nothing at all arrives for this long.
     pub silence_limit: Duration,
+}
+
+impl Config {
+    /// The name given at login.
+    pub fn login_name(&self) -> String {
+        match self.essid {
+            Some(suffix) => format!("{}{suffix:02}", self.issi),
+            None => self.issi.to_string(),
+        }
+    }
 }
 
 /// What an interface needs in order to follow calls.
@@ -115,14 +128,18 @@ fn discover(config: &Config, log: &mut dyn FnMut(String)) -> Result<Url, Failure
         let mut prompt = digest_auth::parse(&challenge)
             .map_err(|e| Failure::Fatal(format!("login challenge not understood ({e}): {}", clean(&challenge))))?;
         log(format!("login challenge: realm \"{}\"", clean(&prompt.realm)));
-        let context = digest_auth::AuthContext::new(config.issi.to_string(), config.password.clone(), url.path().to_string());
+        let context = digest_auth::AuthContext::new(config.login_name(), config.password.clone(), url.path().to_string());
         let answer = prompt
             .respond(&context)
             .map_err(|e| Failure::Fatal(format!("cannot answer login challenge: {e}")))?
             .to_string();
         response = get(Some(&answer))?;
         if response.status().as_u16() == 401 {
-            return Err(Failure::Fatal("login rejected: check the DMR ID and password".into()));
+            let why = match config.essid {
+                Some(_) => "login rejected: check the DMR ID and password, or try without the ESSID",
+                None => "login rejected: check the DMR ID and password",
+            };
+            return Err(Failure::Fatal(why.into()));
         }
     }
 

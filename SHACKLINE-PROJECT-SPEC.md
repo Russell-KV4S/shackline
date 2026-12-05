@@ -22,6 +22,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Voice set-up on the user's computer (section 8) | yes | yes; on 4 December the owner's use of the button built it, downloading from both sites | not applicable |
 | Release zip without the codec (section 8) | yes; 0.1.0 published 4 December | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | yes: the owner reports it tested, 4 December; no output captured |
+| Optional ESSID suffix at login (section 3) | yes, since 5 December; not in release 0.1.0 | yes, against the stand-in server | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -49,6 +50,10 @@ Platforms: Windows x64 only so far.
 - Default `https://tetra.freestar.network` (port 443). Plain HTTP is accepted only for this computer.
 - `GET /brew/` with `User-Agent: shackline-terminal/<version>`, `X-Brew-Version: 1`, `X-Brew-Mode: Terminal`.
 - HTTP Digest. Username is the 7-digit DMR ID. TetraX's realm is `TetraX`.
+- Optional ESSID, 01 to 99 (`--essid`, or the box beside the DMR ID): added to the Digest username only, giving nine digits. The registered ISSI, calls and texts keep the 7-digit ID (a nine-digit number does not fit TETRA's 24 bits), and the password is looked up and remembered under it. Blank by default. **Not tried on TetraX.** What is known (read 5 December 2026):
+  - FreeSTAR's [TetraX page](https://freestar.network/tetra) gives a terminal's username as the 7-digit ID, and uses ID plus suffix as the username of a base station. A TetraX contact said a terminal needs no suffix. So TetraX may refuse it from us, or treat it as something else.
+  - `brew-server` (not necessarily what TetraX runs) refuses usernames over 7 digits.
+  - In `brew-server`, calls and texts go by ISSI: when two terminals register the same ID, the newer one gets its individual calls and texts, whatever their login names. Both can hear talkgroups. The suffix alone is therefore not expected to let two devices share an ID for private traffic.
 - The 200 reply body is the WebSocket path. Redirects are not followed.
 - WebSocket upgrade asks for subprotocol `brew`; if the server does not echo it, the next attempt omits it. TetraX accepted it.
 - Certificates are checked against the system's trusted roots. No system proxy is used.
@@ -204,12 +209,12 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\call_test.py <shackline.exe> <reference folder>` | 60 checks of individual calls, with the stand-in server as the other station |
 | `cargo test -p shackline-codec -- --ignored identical` | Coder and decoder identical to ETSI's programs, run together and after reset (needs `SHACKLINE_TEST_PCM`, `_SER`, `_OUT`) |
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
-| `python -I tests\mock_server.py <shackline.exe>` | 25 checks: login, reconnect, silence, text, certificate rejection |
+| `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 84 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 88 checks of the app's C interface against the stand-in server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 28 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 29 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
@@ -247,6 +252,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`).
 - `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
 - `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
+- `tx_start` takes `id`, `essid` (0 for none), `password`, `groups`, `talk` and `remember`; `tx_load` gives them back as saved.
 - `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once).
 - `tx_recordings`: `{"cmd": "list" | "status" | "play" (id) | "stop" | "delete" (ids) | "clear" | "combine" (ids, title) | "reveal" (id)}`. Replies give `revision`, `playing` (`id`, `at`, `of`) and `problem`; `list` adds `clips`, `on`, `most`, `folder`. `tx_poll` also gives `recordings`, the revision. Showing a file is only tried on Windows.
 - `tx_directory` works the callsign list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text)}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
@@ -273,4 +279,4 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - The app is built in `.shackline\app-build` in the user folder, outside the project. The codec is not in it (section 8).
 - Until voice is set up, the login screen shows a **Set up voice first** panel and **Connect** is off.
 - The server is now sent `shackline-terminal/<version>` as User-Agent. TetraX has only been seen with the old string.
-- Not yet: Android, an installer, choice of audio devices, echo cancellation, ESSID.
+- Not yet: Android, an installer, choice of audio devices, echo cancellation.

@@ -47,6 +47,9 @@ unsafe fn read<'a>(text: *const c_char) -> Result<&'a str, String> {
 #[derive(Deserialize)]
 struct Start {
     id: u32,
+    /// Zero for none.
+    #[serde(default)]
+    essid: u8,
     /// Empty to use the remembered one.
     #[serde(default)]
     password: String,
@@ -78,7 +81,7 @@ fn start(request: &str) -> Result<Value, String> {
     let send = s.send.map(|path| record::read_wav(path.as_ref()).map_err(|e| format!("{path}: {e}"))).transpose()?;
     let folder = store::recordings_folder();
     let before = store::load();
-    let settings = store::Settings { id: s.id, groups: s.groups.clone(), talk: s.talk, remember: s.remember, ..before.clone() };
+    let settings = store::Settings { id: s.id, essid: s.essid, groups: s.groups.clone(), talk: s.talk, remember: s.remember, ..before.clone() };
 
     let mut running = engine();
     if let Some(old) = running.take() {
@@ -87,6 +90,7 @@ fn start(request: &str) -> Result<Value, String> {
     *running = Some(Engine::start(Options {
         server: s.server.unwrap_or_else(|| SERVER.into()),
         issi: s.id,
+        essid: (s.essid != 0).then_some(s.essid),
         password,
         groups: s.groups,
         talk: s.talk,

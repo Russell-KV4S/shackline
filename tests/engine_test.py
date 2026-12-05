@@ -140,6 +140,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     request = {"id": US, "password": mock.PASSWORD, "groups": [91, 92], "talk": 91,
                "server": url, "silent": True, "send": wav}
     check("refuses a bad ID", "7 digits" in e.call("tx_start", {**request, "id": 12}).get("error", ""))
+    check("refuses an ESSID over 99", "01 to 99" in e.call("tx_start", {**request, "essid": 100}).get("error", ""))
     check("refuses to start without a password", "password" in e.call("tx_start", {**request, "password": ""}).get("error", ""))
     check("refuses a request it cannot read", "error" in e.call("tx_start", {"nonsense": 1}))
 
@@ -335,6 +336,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     written = open(os.path.join(folder, "data", "settings.json"), encoding="utf-8").read()
     check("password is not in the settings file or messages", mock.PASSWORD not in written and not any(mock.PASSWORD in line for line in e.log))
     check("forgets it when asked", e.call("tx_forget")["ok"] is True and not e.call("tx_load")["has_password"])
+    e.call("tx_stop")
+
+    mock.events.clear()
+    check("connects with an ESSID", e.call("tx_start", {**request, "essid": 7}).get("ok") is True
+          and e.wait(lambda s: s["link"] == "online", 30))
+    names = [x[1] for x in mock.events if x[0] == "auth"]
+    check("logs in as the ID and the suffix", bool(names) and set(names) == {mock.ESSID_LOGIN})
+    check("saves the ESSID", e.call("tx_load")["essid"] == 7)
     e.call("tx_stop")
 
 print(f"\n{sum(mock.checks)} of {len(mock.checks)} checks passed")

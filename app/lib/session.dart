@@ -185,6 +185,7 @@ class Session extends ChangeNotifier {
     try {
       final saved = backend.load();
       id = saved['id'] as int? ?? 0;
+      essid = saved['essid'] as int? ?? 0;
       groups = List<int>.from(saved['groups'] as List? ?? const []);
       talkGroup = saved['talk'] as int?;
       remember = saved['remember'] == true;
@@ -224,6 +225,9 @@ class Session extends ChangeNotifier {
 
   // Settings.
   int id = 0;
+
+  /// ESSID suffix added to the login name, 1 to 99; zero for none.
+  int essid = 0;
   List<int> groups = [];
   bool remember = false;
   bool hasPassword = false;
@@ -437,7 +441,8 @@ class Session extends ChangeNotifier {
   }
 
   /// Connects with what is set; returns false and sets [error] if it cannot.
-  bool connect({required int id, String password = '', required List<int> groups, int? talk, required bool remember}) {
+  bool connect({required int id, int? essid, String password = '', required List<int> groups, int? talk, required bool remember}) {
+    final suffix = essid ?? this.essid;
     final unique = groups.toSet().toList();
     final chosen = unique.contains(talk) ? talk : unique.firstOrNull;
     if (password.isNotEmpty) _password = password;
@@ -450,6 +455,7 @@ class Session extends ChangeNotifier {
     }
     final reply = _guard(() => backend.start({
           'id': id,
+          'essid': suffix,
           'password': _password,
           'groups': unique,
           'talk': chosen,
@@ -461,6 +467,7 @@ class Session extends ChangeNotifier {
       return false;
     }
     this.id = id;
+    this.essid = suffix;
     this.groups = unique;
     this.remember = remember;
     if (!remember) hasPassword = false;

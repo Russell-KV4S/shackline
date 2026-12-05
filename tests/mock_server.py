@@ -7,6 +7,7 @@ usage: python mock_server.py <shackline.exe>
 import base64, hashlib, os, re, secrets, socket, ssl, struct, subprocess, sys, tempfile, threading, time
 
 ISSI = "1234567"
+ESSID_LOGIN = ISSI + "07"  # the same ID with a two-digit suffix
 PASSWORD = secrets.token_hex(8)  # throwaway, exists only while the test runs
 REALM = "mock-brew"
 events, nonces, tokens = [], set(), set()
@@ -133,9 +134,10 @@ def handle(c):
             return http(c, "401 Unauthorized", [f'WWW-Authenticate: Digest realm="{REALM}", nonce="{nonce}", qop="auth", opaque="x"'])
         d = {k: a or b for k, a, b in re.findall(r'(\w+)=(?:"([^"]*)"|([^,\s]+))', auth)}
         events.append(("auth", d.get("username"), h.get("x-brew-mode"), h.get("x-brew-version")))
-        ha1, ha2 = md5(f"{ISSI}:{REALM}:{PASSWORD}"), md5(f"GET:{path}")
+        name = d.get("username") if d.get("username") in (ISSI, ESSID_LOGIN) else ISSI
+        ha1, ha2 = md5(f"{name}:{REALM}:{PASSWORD}"), md5(f"GET:{path}")
         good = md5(f"{ha1}:{d.get('nonce')}:{d.get('nc')}:{d.get('cnonce')}:auth:{ha2}")
-        if d.get("username") != ISSI or d.get("uri") != path or d.get("nonce") not in nonces or d.get("response") != good:
+        if d.get("username") != name or d.get("uri") != path or d.get("nonce") not in nonces or d.get("response") != good:
             return http(c, "401 Unauthorized")
         nonces.discard(d["nonce"])
         token = secrets.token_hex(16)
@@ -209,6 +211,16 @@ def main():
     last = binary(5)
     check("deregisters when stopping", bool(last) and last[-1][:2] == b"\xf0\x00")
     check("password never printed", PASSWORD not in out)
+
+    events.clear()
+    r = client(exe, url, PASSWORD, "--essid", "7", "--group", "91", "--minutes", "1", "--silence-seconds", "6")
+    names = [e[1] for e in events if e[0] == "auth"]
+    registered = [e[2] for e in events if e[0] != "auth" and e[1] == 2 and e[2][:2] == b"\xf0\x01"]
+    check("an ESSID is added to the login name, in two digits", bool(names) and set(names) == {ESSID_LOGIN})
+    check("with an ESSID the registered ISSI is still the 7 digit ID",
+          bool(registered) and all(m[2:6] == struct.pack("<I", int(ISSI)) for m in registered))
+    r = client(exe, url, PASSWORD, "--essid", "100", "--minutes", "1", timeout=20)
+    check("refuses an ESSID over 99", r.returncode == 2 and "01 to 99" in r.stdout + r.stderr)
 
     r = subprocess.run([exe, "--id", ISSI, "--server", "http://example.invalid", "--password-stdin"],
                        input="x\n", capture_output=True, text=True, timeout=20)

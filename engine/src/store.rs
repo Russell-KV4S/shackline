@@ -20,6 +20,8 @@ const OLD_NAME: &str = "TetraX";
 pub struct Settings {
     /// DMR ID; zero before the first login.
     pub id: u32,
+    /// ESSID suffix used at login; zero for none.
+    pub essid: u8,
     pub groups: Vec<u32>,
     /// Where the talk button transmits.
     pub talk: Option<u32>,

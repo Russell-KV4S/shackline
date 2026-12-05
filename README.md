@@ -20,6 +20,7 @@ Get the Windows (64-bit) zip from [Releases](https://github.com/Russell-KV4S/sha
 | Text messages to a station | Used on TetraX |
 | Text messages to a talkgroup | Built; **not yet tried on TetraX** |
 | Callsigns and names for DMR IDs (RadioID.net list) | In use |
+| Optional ESSID (two-digit suffix) at login | Built, not yet in a release; **not yet tried on TetraX** |
 | Echo cancellation | None: wear a headset in full duplex |
 | Android, Linux, macOS, iOS | Not started |
 
@@ -45,7 +46,7 @@ To make a zip to hand to others (built apart, without the codec):
 
 The program is built to `.shackline\app-build\build\windows\x64\runner\Release\shackline_app.exe` in your user folder.
 
-1. The first time, press **Set up voice**. Then enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on.
+1. The first time, press **Set up voice**. Then enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on. The **ESSID** box is optional and normally left empty: a number in it is added to your login name only, and calls still use your 7-digit ID. If the login is refused with it, clear it.
 2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop.
 3. The menu button shows or hides talkgroups and the dialler. The speech-bubble button shows or hides messages.
 4. To call a station, type its ID or callsign and press **Call** or **Full duplex call**.

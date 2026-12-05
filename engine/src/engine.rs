@@ -31,6 +31,8 @@ const GOODBYE: Duration = Duration::from_secs(3);
 pub struct Options {
     pub server: String,
     pub issi: u32,
+    /// See `Config::essid`.
+    pub essid: Option<u8>,
     pub password: String,
     pub groups: Vec<u32>,
     pub talk: Option<u32>,
@@ -88,7 +90,10 @@ pub struct Engine {
 impl Engine {
     pub fn start(options: Options) -> Result<Engine, String> {
         if !(1_000_000..=9_999_999).contains(&options.issi) {
-            return Err("the DMR ID must be 7 digits, with no suffix".into());
+            return Err("the DMR ID must be 7 digits; an ESSID goes in its own box".into());
+        }
+        if options.essid.is_some_and(|e| !(1..=99).contains(&e)) {
+            return Err("an ESSID is a number from 01 to 99".into());
         }
         if options.password.is_empty() {
             return Err("a password is needed".into());
@@ -189,6 +194,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
     let config = Config {
         server: options.server,
         issi: options.issi,
+        essid: options.essid,
         password: options.password,
         groups,
         trace: false,
@@ -221,7 +227,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         texts: Texts::new(config.issi),
         notes: Vec::new(),
     };
-    say(format!("connecting to {} as {}", config.server, config.issi));
+    say(format!("connecting to {} as {}", config.server, config.login_name()));
     let mut remember = options.remember;
     let mut was_live = false;
     client::run(&config, stop, &mut Stats::default(), &mut say, &mut |event, out| {

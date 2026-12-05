@@ -170,8 +170,32 @@ void main() {
 
   testWidgets('connects with what was typed', (tester) async {
     final (backend, session) = await connected(tester);
-    expect(backend.started.single, {'id': 1234567, 'password': 'throwaway', 'groups': [9990, 91], 'talk': 9990, 'remember': false});
+    expect(backend.started.single, {'id': 1234567, 'essid': 0, 'password': 'throwaway', 'groups': [9990, 91], 'talk': 9990, 'remember': false});
     expect(find.text('Online'), findsOneWidget);
+    session.shutDown();
+  });
+
+  testWidgets('an ESSID is optional, sent when given and kept', (tester) async {
+    final backend = FakeBackend()..saved = {'id': 1234567, 'essid': 7, 'groups': [91], 'talk': 91, 'remember': false, 'has_password': false};
+    final session = Session(backend);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    // The saved one is filled in, with two digits.
+    expect(tester.widget<TextFormField>(find.byKey(const Key('essid'))).controller!.text, '07');
+    await tester.enterText(find.byKey(const Key('essid')), '00');
+    await tester.enterText(find.byKey(const Key('password')), 'throwaway');
+    await tester.ensureVisible(find.text('Connect'));
+    await tester.tap(find.text('Connect'));
+    await tester.pump();
+    expect(find.text('01 to 99'), findsOneWidget);
+    expect(backend.started, isEmpty);
+    await tester.enterText(find.byKey(const Key('essid')), '12');
+    await tester.tap(find.text('Connect'));
+    await tester.pump(tick);
+    expect(backend.started.single['id'], 1234567);
+    expect(backend.started.single['essid'], 12);
+    // Logging in again, as when talkgroups change, keeps it.
+    session.setGroups([91, 92]);
+    expect(backend.started.last['essid'], 12);
     session.shutDown();
   });
 
@@ -339,7 +363,7 @@ void main() {
     final session = Session(backend);
     await tester.pumpWidget(ShacklineApp(session: session));
     await tester.pump(tick);
-    expect(backend.started.single, {'id': 1234567, 'password': '', 'groups': [91], 'talk': 91, 'remember': true});
+    expect(backend.started.single, {'id': 1234567, 'essid': 0, 'password': '', 'groups': [91], 'talk': 91, 'remember': true});
     expect(find.text('Online'), findsOneWidget);
     expect(find.text('Connect'), findsNothing);
     // Nothing is sent by connecting.

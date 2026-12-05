@@ -14,6 +14,7 @@ To start
      The codec is ETSI's and stays under ETSI's terms. Do not pass the built file on.
      TinyCC is by Fabrice Bellard and others, under the GNU LGPL.
   3. Enter your DMR ID, the TetraX password and a talkgroup (9990 is the parrot).
+     Leave ESSID empty unless you want to try it: if the login is refused, clear it.
      Test on the parrot before talking elsewhere.
 
 What you hear and what you send is recorded in Shackline-recordings in your user

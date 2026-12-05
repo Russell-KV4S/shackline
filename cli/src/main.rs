@@ -22,6 +22,7 @@ use shackline_engine::{audio, record, say};
 const USAGE: &str = "\
 usage: shackline --id <7 digit DMR ID> [options]
 
+  --essid <01-99>    add this ESSID suffix to the login name (optional)
   --group <GSSI>     join a talkgroup (may be repeated)
   --talk <GSSI>      allow push-to-talk on this talkgroup: Enter starts and stops
   --calls            allow individual calls: c <ID> calls, d <ID> full duplex,
@@ -59,6 +60,7 @@ fn options() -> Result<Options, String> {
     let mut config = Config {
         server: "https://tetra.freestar.network".into(),
         issi: 0,
+        essid: None,
         password: String::new(),
         groups: Vec::new(),
         trace: false,
@@ -79,9 +81,16 @@ fn options() -> Result<Options, String> {
             "--id" => {
                 let v = value()?;
                 if v.len() != 7 || !v.bytes().all(|b| b.is_ascii_digit()) || v.starts_with('0') {
-                    return Err("the DMR ID must be 7 digits, with no suffix".into());
+                    return Err("the DMR ID must be 7 digits; give an ESSID with --essid".into());
                 }
                 config.issi = number(v)? as u32;
+            }
+            "--essid" => {
+                let e = number(value()?)?;
+                if !(1..=99).contains(&e) {
+                    return Err("an ESSID is a number from 01 to 99".into());
+                }
+                config.essid = Some(e as u8);
             }
             "--group" => {
                 let g = number(value()?)?;
@@ -237,7 +246,7 @@ fn main() -> ExitCode {
         });
     }
 
-    say(format!("connecting to {} as {}", options.config.server, options.config.issi));
+    say(format!("connecting to {} as {}", options.config.server, options.config.login_name()));
     let mut stats = Stats::default();
     let (Some(decoder), Some(encoder)) = (Decoder::new(), Encoder::new()) else {
         say("cannot start the speech codec".into());

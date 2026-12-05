@@ -20,6 +20,7 @@ class _LoginPageState extends State<LoginPage> {
   final _form = GlobalKey<FormState>();
   late final _id = TextEditingController(text: widget.session.id == 0 ? '' : '${widget.session.id}');
   late final _groups = TextEditingController(text: widget.session.groups.join(', '));
+  late final _essid = TextEditingController(text: widget.session.essid == 0 ? '' : '${widget.session.essid}'.padLeft(2, '0'));
   final _password = TextEditingController();
   late final _callsign = TextEditingController(text: widget.session.callsign);
   late bool _remember = widget.session.remember;
@@ -27,6 +28,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   void dispose() {
     _id.dispose();
+    _essid.dispose();
     _groups.dispose();
     _password.dispose();
     _callsign.dispose();
@@ -41,6 +43,7 @@ class _LoginPageState extends State<LoginPage> {
     widget.session.setCallsign(_callsign.text);
     widget.session.connect(
       id: int.parse(_id.text),
+      essid: int.tryParse(_essid.text) ?? 0,
       password: _password.text,
       groups: parseGroups(_groups.text)!,
       talk: widget.session.talkGroup,
@@ -80,15 +83,35 @@ class _LoginPageState extends State<LoginPage> {
                       decoration: BoxDecoration(color: Palette.redWash, border: Border.all(color: Palette.red), borderRadius: BorderRadius.circular(3)),
                       child: Text(session.error!),
                     ),
-                  TextFormField(
-                    key: const Key('id'),
-                    controller: _id,
-                    style: mono.copyWith(fontSize: 18),
-                    decoration: boxed('DMR ID', helper: '7 digits, no suffix'),
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
-                    onChanged: (_) => setState(() {}),
-                    validator: (v) => v != null && v.length == 7 && !v.startsWith('0') ? null : 'Enter your 7 digit DMR ID',
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 10,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          key: const Key('id'),
+                          controller: _id,
+                          style: mono.copyWith(fontSize: 18),
+                          decoration: boxed('DMR ID', helper: '7 digits'),
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(7)],
+                          onChanged: (_) => setState(() {}),
+                          validator: (v) => v != null && v.length == 7 && !v.startsWith('0') ? null : 'Enter your 7 digit DMR ID',
+                        ),
+                      ),
+                      SizedBox(
+                        width: 132,
+                        child: TextFormField(
+                          key: const Key('essid'),
+                          controller: _essid,
+                          style: mono.copyWith(fontSize: 18),
+                          decoration: boxed('ESSID', helper: 'Optional, 01-99'),
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(2)],
+                          validator: (v) => (v ?? '').isEmpty || int.parse(v!) > 0 ? null : '01 to 99',
+                        ),
+                      ),
+                    ],
                   ),
                   TextFormField(
                     key: const Key('callsign'),

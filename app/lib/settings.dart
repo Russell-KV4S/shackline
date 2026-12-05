@@ -141,6 +141,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const Text('Enter your DMR ID and password on the login screen.')
       else ...[
         _fact('DMR ID', '${session.id}'),
+        if (session.essid != 0) _fact('ESSID', '${session.essid}'.padLeft(2, '0')),
         _fact('Network', 'FreeSTAR TetraX, tetra.freestar.network'),
         _fact('Talkgroups', session.groups.isEmpty ? 'None' : session.groups.join(', ')),
         _fact('Password', session.remember && session.hasPassword ? 'Saved in the secure store on this computer' : 'Not saved; asked for at the next start'),
