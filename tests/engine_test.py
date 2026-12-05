@@ -80,10 +80,10 @@ def voice(call, data):
 class Engine:
     def __init__(self, path):
         self.dll = ctypes.CDLL(path)
-        for name in ("tx_load", "tx_start", "tx_command", "tx_poll", "tx_stop", "tx_forget", "tx_prefer"):
+        for name in ("tx_load", "tx_start", "tx_command", "tx_poll", "tx_stop", "tx_forget", "tx_prefer", "tx_recordings"):
             getattr(self.dll, name).restype = ctypes.c_void_p
         self.dll.tx_free.argtypes = [ctypes.c_void_p]
-        self.dll.tx_start.argtypes = self.dll.tx_command.argtypes = self.dll.tx_prefer.argtypes = [ctypes.c_char_p]
+        self.dll.tx_start.argtypes = self.dll.tx_command.argtypes = self.dll.tx_prefer.argtypes = self.dll.tx_recordings.argtypes = [ctypes.c_char_p]
         self.log = []
         self.texts = []
         self.last = {}
@@ -125,6 +125,7 @@ url = f"http://127.0.0.1:{mock.serve()}"
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     os.environ["SHACKLINE_DATA_DIR"] = os.path.join(folder, "data")
     os.environ["USERPROFILE"] = folder
+    os.environ["SHACKLINE_SILENT_REPLAY"] = "1"
     wav = os.path.join(folder, "say.wav")
     with wave.open(wav, "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(pcm)
@@ -134,7 +135,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("starts with empty settings", first["id"] == 0 and first["groups"] == [] and not first["has_password"])
     check("reports stopped before connecting", e.poll()["link"] == "stopped" and not e.last["running"])
     check("refuses a command while not connected", "error" in e.command("press"))
-    request = {"id": US, "password": mock.PASSWORD, "groups": [91, 92], "talk": 91, "record": True,
+    request = {"id": US, "password": mock.PASSWORD, "groups": [91, 92], "talk": 91,
                "server": url, "silent": True, "send": wav}
     check("refuses a bad ID", "7 digits" in e.call("tx_start", {**request, "id": 12}).get("error", ""))
     check("refuses to start without a password", "password" in e.call("tx_start", {**request, "password": ""}).get("error", ""))
@@ -145,7 +146,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("joins both groups", next_message()[18:] == struct.pack("<II", 91, 92))
     check("goes online", e.wait(lambda s: s["link"] == "online" and s["running"]))
     saved = e.call("tx_load")
-    check("saves the settings", (saved["id"], saved["groups"], saved["talk"], saved["record"]) == (US, [91, 92], 91, True))
+    check("saves the settings", (saved["id"], saved["groups"], saved["talk"], saved["no_recordings"]) == (US, [91, 92], 91, False))
     check("messages carry no keyboard instructions", e.said("connecting to") and not any("Enter" in line for line in e.log))
 
     check("a release alone does nothing", e.command("release")["ok"] and quiet())
@@ -174,11 +175,62 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
 
     group_call = bytes([8]) * 16
     send(msg(2, group_call, struct.pack("<IIBBH", THEM, 91, 0, 0, 0)))
-    voice(group_call, EXPECTED[0])
+    # Long enough to be kept as a recording.
+    for b in EXPECTED[:10]:
+        voice(group_call, b)
+        time.sleep(0.06)
     check("shows who is heard", e.wait(lambda s: s["heard"] == {"group": 91, "source": THEM, "private": False}))
     send(msg(3, group_call, bytes([0])))
     check("and when they stop", e.wait(lambda s: s["heard"] is None))
     check("records the call", e.said("saved ") and any(f.endswith(f"g91-{THEM}.wav") for f in os.listdir(os.path.join(folder, "Shackline-recordings"))))
+
+    def recordings(cmd, **more):
+        return e.call("tx_recordings", {"cmd": cmd, **more})
+
+    kept = recordings("list")["clips"]
+    heard = [c for c in kept if not c["sent"]]
+    ours = [c for c in kept if c["sent"]]
+    check("lists what was heard", len(heard) == 1 and (heard[0]["source"], heard[0]["group"], heard[0]["unheard"], heard[0]["seconds"]) == (THEM, 91, True, 0.6))
+    check("and what was sent", len(ours) >= 1 and all(c["source"] == US and not c["unheard"] and c["seconds"] >= 0.3 for c in ours)
+          and ours[-1]["group"] == 91)
+    folder_of = os.path.join(folder, "Shackline-recordings")
+    with wave.open(os.path.join(folder_of, ours[-1]["file"])) as w:
+        sound = w.readframes(w.getnframes())
+    check("what was sent is kept as it was spoken", len(sound) > 9000 and pcm.startswith(sound[:9000]))
+    check("the poll tells of changes", e.poll()["recordings"] > 1)
+
+    status = recordings("play", id=heard[0]["id"])
+    check("replays", status["playing"]["id"] == heard[0]["id"] and status["playing"]["of"] == 0.6)
+    check("gets to the end", e.wait(lambda _: recordings("status")["playing"] is None, 5))
+    check("marks it heard", not [c for c in recordings("list")["clips"] if c["unheard"]])
+    long = recordings("combine", ids=[heard[0]["id"], ours[-1]["id"]], title="Both")
+    joined = [c for c in recordings("list")["clips"] if c["id"] == long["combined"]]
+    check("combines two", len(joined) == 1 and joined[0]["title"] == "Both" and abs(joined[0]["seconds"] - heard[0]["seconds"] - ours[-1]["seconds"] - 0.4) < 0.02)
+    quiet()
+    while not received.empty():
+        received.get()
+    recordings("play", id=joined[0]["id"])
+    check("replaying sends nothing", quiet(1.0))
+    e.command("press")
+    check("transmitting ends a replay", e.wait(lambda _: recordings("status")["playing"] is None, 3) and e.poll()["transmitting"])
+    check("and none can start meanwhile", "transmitting" in recordings("play", id=joined[0]["id"]).get("error", ""))
+    time.sleep(0.5)
+    e.command("release")
+    until(b"\xf1\x03")
+    check("says when one is gone", "error" in recordings("play", id="nothing"))
+    recordings("delete", ids=[joined[0]["id"]])
+    check("deletes", joined[0]["id"] not in [c["id"] for c in recordings("list")["clips"]] and not os.path.exists(os.path.join(folder_of, joined[0]["file"])))
+    e.call("tx_prefer", {"record": False})
+    count = len(recordings("list")["clips"])
+    e.command("press")
+    time.sleep(0.6)
+    e.command("release")
+    until(b"\xf1\x03")
+    time.sleep(0.3)
+    check("saves nothing when turned off", len(recordings("list")["clips"]) == count and not recordings("list")["on"])
+    e.call("tx_prefer", {"record": True})
+    recordings("clear")
+    check("clears them all", recordings("list")["clips"] == [] and not [f for f in os.listdir(folder_of) if f.endswith(".wav")])
 
     check("saves a callsign in capitals", e.call("tx_prefer", {"callsign": " n0call "})["ok"] and e.call("tx_load")["callsign"] == "N0CALL")
     check("refuses what is not a callsign", "error" in e.call("tx_prefer", {"callsign": "not a call!"}))

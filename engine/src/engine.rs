@@ -17,7 +17,7 @@ use shackline_core::transmit::Transmitter;
 use shackline_core::voice::Receiver;
 
 use crate::station::{Command, Sinks, Station, Status, Talk};
-use crate::{audio, record, say, set_log_sink, store};
+use crate::{audio, record, replay, say, set_log_sink, store};
 
 /// Most messages kept for an interface that is slow to ask.
 const LOG: usize = 500;
@@ -149,6 +149,7 @@ struct End(Arc<Mutex<Shared>>);
 
 impl Drop for End {
     fn drop(&mut self) {
+        replay::on_air(false);
         let mut s = lock(&self.0);
         s.link = Link::Stopped;
         s.status = Status::default();
@@ -199,13 +200,15 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
             None
         }
     });
-    if let Some(folder) = &options.record {
+    if let Some(folder) = &options.record
+        && !store::load().no_recordings
+    {
         say(format!("recording calls to {}", folder.display()));
     }
     let transmitter = Transmitter::new(Box::new(encoder), config.issi, options.limit);
     let mut station = Station {
         receiver: Receiver::new(Box::new(decoder)),
-        sinks: Sinks { player, recorder: options.record.map(record::Recorder::new), mute: false },
+        sinks: Sinks { player, recorder: options.record.map(record::Recorder::indexed), mute: false },
         talk: Some(Talk::new(transmitter, options.talk, options.send)),
         calls: Some(Calls::new(config.issi)),
         dial: None,
@@ -215,6 +218,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
     };
     say(format!("connecting to {} as {}", config.server, config.issi));
     let mut remember = options.remember;
+    let mut was_live = false;
     client::run(&config, stop, &mut Stats::default(), &mut say, &mut |event, out| {
         let link = match event {
             Event::Connected => {
@@ -231,6 +235,11 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         };
         station.handle(event, out);
         let status = station.status(Instant::now());
+        // A replay must not be picked up and transmitted.
+        let live = status.transmitting && !status.muted;
+        if live != std::mem::replace(&mut was_live, live) {
+            replay::on_air(live);
+        }
         let mut s = lock(shared);
         s.status = status;
         s.texts.append(&mut station.notes);

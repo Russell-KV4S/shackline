@@ -82,6 +82,11 @@ impl Player {
         self.most_ms = if on { 600 } else { GROUP_LAG_MS };
     }
 
+    /// Audio handed over and not yet played, in milliseconds.
+    pub fn queued_ms(&self) -> usize {
+        self.shared.queue.lock().unwrap().samples.len() * 1000 / self.rate as usize
+    }
+
     pub fn end(&mut self) {
         let tail = self.resampler.run(&[0; 16]);
         self.resampler = Resampler::new(SAMPLE_RATE, self.rate);

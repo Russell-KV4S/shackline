@@ -9,7 +9,7 @@ import 'package:shackline/main.dart';
 import 'package:shackline/session.dart';
 
 class FakeBackend implements Backend {
-  Json saved = {'id': 0, 'groups': [], 'talk': null, 'record': false, 'remember': false, 'has_password': false};
+  Json saved = {'id': 0, 'groups': [], 'talk': null, 'remember': false, 'has_password': false};
   final started = <Json>[];
   final commands = <String>[];
   bool running = true;
@@ -47,6 +47,33 @@ class FakeBackend implements Backend {
     }
     if (request['cmd'] == 'auto') listing = {...listing, 'auto': request['on']};
     return {...listing, 'count': listed.length, 'revision': 1, 'updated': null};
+  }
+
+  /// Recordings, and what was asked of them.
+  List<Json> clips = [];
+  Json? playing;
+  int clipRevision = 1;
+  bool saving = true;
+  int most = 50;
+  final recorded = <Json>[];
+
+  @override
+  Json recordings(Json request) {
+    final cmd = request['cmd'];
+    if (cmd != 'status' && cmd != 'list') recorded.add(request);
+    if (cmd == 'play') playing = {'id': request['id'], 'at': 1.0, 'of': 4.0};
+    if (cmd == 'stop') playing = null;
+    if (cmd == 'delete') {
+      clips = clips.where((c) => !(request['ids'] as List).contains(c['id'])).toList();
+      clipRevision++;
+    }
+    if (cmd == 'clear') clips = [];
+    return {
+      'revision': clipRevision,
+      'playing': playing,
+      'problem': null,
+      if (cmd == 'list') ...{'clips': clips, 'on': saving, 'most': most, 'folder': 'somewhere'},
+    };
   }
 
   final sent = <Json>[];
@@ -97,8 +124,10 @@ class FakeBackend implements Backend {
 
 const tick = Duration(milliseconds: 150);
 
-Future<(FakeBackend, Session)> connected(WidgetTester tester, {List<Json> listed = const []}) async {
-  final backend = FakeBackend()..listed = listed;
+Future<(FakeBackend, Session)> connected(WidgetTester tester, {List<Json> listed = const [], List<Json> clips = const []}) async {
+  final backend = FakeBackend()
+    ..listed = listed
+    ..clips = clips;
   final session = Session(backend);
   await tester.pumpWidget(ShacklineApp(session: session));
   await tester.enterText(find.byKey(const Key('id')), '1234567');
@@ -128,7 +157,7 @@ void main() {
 
   testWidgets('connects with what was typed', (tester) async {
     final (backend, session) = await connected(tester);
-    expect(backend.started.single, {'id': 1234567, 'password': 'throwaway', 'groups': [9990, 91], 'talk': 9990, 'record': false, 'remember': false});
+    expect(backend.started.single, {'id': 1234567, 'password': 'throwaway', 'groups': [9990, 91], 'talk': 9990, 'remember': false});
     expect(find.text('Online'), findsOneWidget);
     session.shutDown();
   });
@@ -293,11 +322,11 @@ void main() {
   });
 
   testWidgets('connects on startup when the ID and password are saved', (tester) async {
-    final backend = FakeBackend()..saved = {'id': 1234567, 'groups': [91], 'talk': 91, 'record': true, 'remember': true, 'has_password': true};
+    final backend = FakeBackend()..saved = {'id': 1234567, 'groups': [91], 'talk': 91, 'remember': true, 'has_password': true};
     final session = Session(backend);
     await tester.pumpWidget(ShacklineApp(session: session));
     await tester.pump(tick);
-    expect(backend.started.single, {'id': 1234567, 'password': '', 'groups': [91], 'talk': 91, 'record': true, 'remember': true});
+    expect(backend.started.single, {'id': 1234567, 'password': '', 'groups': [91], 'talk': 91, 'remember': true});
     expect(find.text('Online'), findsOneWidget);
     expect(find.text('Connect'), findsNothing);
     // Nothing is sent by connecting.
@@ -312,7 +341,7 @@ void main() {
   });
 
   testWidgets('shows the login screen when the password is not saved', (tester) async {
-    final backend = FakeBackend()..saved = {'id': 1234567, 'groups': [91], 'talk': 91, 'record': false, 'remember': false, 'has_password': false};
+    final backend = FakeBackend()..saved = {'id': 1234567, 'groups': [91], 'talk': 91, 'remember': false, 'has_password': false};
     await tester.pumpWidget(ShacklineApp(session: Session(backend)));
     await tester.pump(tick);
     expect(backend.started, isEmpty);
@@ -509,6 +538,123 @@ void main() {
     await tester.tap(find.text('Import file'));
     await tester.pump(tick);
     expect(backend.asked.last, {'cmd': 'import', 'path': 'somewhere/user.csv'});
+    session.shutDown();
+  });
+
+  Json clip(String id, {bool sent = false, int source = 2222222, bool unheard = false}) => {
+        'id': id,
+        'time': DateTime(2026, 1, 2, 10, int.parse(id)).millisecondsSinceEpoch,
+        'sent': sent,
+        'combined': false,
+        'private': false,
+        'group': 91,
+        'source': sent ? 1234567 : source,
+        'seconds': 4.0,
+        'size': 64044,
+        'unheard': unheard,
+        'title': '',
+      };
+
+  Future<(FakeBackend, Session)> recordingsOpen(WidgetTester tester) async {
+    final (backend, session) = await connected(tester, clips: [clip('3', sent: true), clip('2', unheard: true), clip('1', source: 3333333)]);
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle();
+    return (backend, session);
+  }
+
+  testWidgets('replays recordings, and stops on leaving', (tester) async {
+    final (backend, session) = await recordingsOpen(tester);
+    expect(find.text('Last received'), findsOneWidget);
+    expect(find.text('You → TG 91'), findsOneWidget);
+    // The newest received is the one offered first, and listed.
+    expect(find.text('2222222 on TG 91'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('Play 3333333 on TG 91'));
+    await tester.pump(tick);
+    expect(backend.recorded.last, {'cmd': 'play', 'id': '1'});
+    expect(find.textContaining('0:01 / 0:04'), findsOneWidget);
+    await tester.tap(find.byTooltip('Stop 3333333 on TG 91'));
+    await tester.pump(tick);
+    expect(backend.recorded.last, {'cmd': 'stop'});
+    await tester.tap(find.byTooltip('Replay last'));
+    await tester.pump(tick);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(backend.recorded.last, {'cmd': 'stop'});
+    // Listening again transmits nothing.
+    expect(backend.sent, isEmpty);
+    session.shutDown();
+  });
+
+  testWidgets('filters, combines and deletes recordings', (tester) async {
+    final (backend, session) = await recordingsOpen(tester);
+    await tester.tap(find.text('Sent'));
+    await tester.pump();
+    expect(find.byTooltip('Play 3333333 on TG 91'), findsNothing);
+    expect(find.byTooltip('Play You → TG 91'), findsOneWidget);
+    await tester.tap(find.text('All'));
+    await tester.pump();
+    await tester.tap(find.text('Select'));
+    await tester.pump();
+    await tester.tap(find.text('Choose all'));
+    await tester.pump();
+    expect(find.text('3 chosen (0:12)'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('combine-name')), 'Club net');
+    await tester.tap(find.text('Combine (3)'));
+    await tester.pump(tick);
+    expect(backend.recorded.last, {'cmd': 'combine', 'ids': ['3', '2', '1'], 'title': 'Club net'});
+    await tester.tap(find.byTooltip('Delete You → TG 91'));
+    await tester.pump(tick);
+    expect(backend.recorded.last, {'cmd': 'delete', 'ids': ['3']});
+    expect(find.byTooltip('Play You → TG 91'), findsNothing);
+    await tester.tap(find.text('Clear'));
+    await tester.pump();
+    await tester.tap(find.text('Keep them'));
+    await tester.pump();
+    expect(session.recordings, hasLength(2));
+    await tester.tap(find.text('Clear'));
+    await tester.pump();
+    await tester.tap(find.text('Delete all'));
+    await tester.pump(tick);
+    expect(session.recordings, isEmpty);
+    session.shutDown();
+  });
+
+  testWidgets('talking or a call ends a replay', (tester) async {
+    final (backend, session) = await connected(tester, clips: [clip('1')]);
+    session.replay('1');
+    await tester.pump(tick);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.pump(tick);
+    expect(backend.playing, isNull);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    session.replay('1');
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle();
+    backend.incoming();
+    await tester.pump(tick);
+    await tester.pumpAndSettle();
+    expect(backend.playing, isNull);
+    expect(find.text('Incoming call from 2222222'), findsOneWidget);
+    session.shutDown();
+  });
+
+  testWidgets('asks before keeping fewer recordings', (tester) async {
+    final (backend, session) = await connected(tester, clips: [for (var n = 10; n < 40; n++) clip('$n')]);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('saving')));
+    await tester.tap(find.byKey(const Key('saving')));
+    await tester.pump();
+    expect(backend.preferred.last, {'record': false});
+    await tester.ensureVisible(find.byKey(const Key('keep')));
+    await tester.tap(find.byKey(const Key('keep')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('25').last);
+    await tester.pumpAndSettle();
+    expect(find.text('The oldest 5 will be deleted.'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.preferred.last, {'record': false});
     session.shutDown();
   });
 }

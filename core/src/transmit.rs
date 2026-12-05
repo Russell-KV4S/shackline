@@ -50,6 +50,11 @@ impl Transmitter {
     }
 
     /// Whether we are sending in an individual call.
+    /// Our own ID.
+    pub fn issi(&self) -> u32 {
+        self.issi
+    }
+
     pub fn in_call(&self) -> bool {
         self.over.as_ref().is_some_and(|o| o.kind != Kind::Group)
     }

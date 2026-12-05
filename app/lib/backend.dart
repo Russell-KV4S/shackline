@@ -19,6 +19,7 @@ abstract class Backend {
   Json forget();
   Json prefer(Json request);
   Json directory(Json request);
+  Json recordings(Json request);
 }
 
 typedef _Plain = Pointer<Utf8> Function();
@@ -38,10 +39,11 @@ class NativeBackend implements Backend {
         _forget = library.lookupFunction<_Plain, _Plain>('tx_forget'),
         _prefer = library.lookupFunction<_Asking, _Asking>('tx_prefer'),
         _directory = library.lookupFunction<_Asking, _Asking>('tx_directory'),
+        _recordings = library.lookupFunction<_Asking, _Asking>('tx_recordings'),
         _release = library.lookupFunction<_FreeNative, _Free>('tx_free');
 
   final _Plain _load, _poll, _stop, _forget;
-  final _Asking _start, _command, _prefer, _directory;
+  final _Asking _start, _command, _prefer, _directory, _recordings;
   final _Free _release;
 
   static String _name() {
@@ -83,4 +85,6 @@ class NativeBackend implements Backend {
   Json prefer(Json request) => _ask(_prefer, request);
   @override
   Json directory(Json request) => _ask(_directory, request);
+  @override
+  Json recordings(Json request) => _ask(_recordings, request);
 }

@@ -5,7 +5,9 @@ pub mod audio;
 pub mod directory;
 pub mod engine;
 mod ffi;
+pub mod library;
 pub mod record;
+pub mod replay;
 pub mod station;
 pub mod store;
 

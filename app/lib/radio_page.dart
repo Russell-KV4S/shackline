@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'main.dart';
 import 'messages.dart';
+import 'recordings.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'stations.dart';
@@ -152,6 +153,7 @@ class _RadioPageState extends State<RadioPage> {
               ExcludeSemantics(child: Text(session.online ? 'Online' : 'Connecting', style: const TextStyle(color: Palette.page))),
             ],
             const SizedBox(width: 12),
+            RecordingsButton(session),
             IconButton(
               icon: Badge(
                 isLabelVisible: session.unread > 0,

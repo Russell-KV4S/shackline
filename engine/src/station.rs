@@ -1,7 +1,7 @@
 //! Ties calls to the speaker, recordings, microphone and typed commands.
 
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use shackline_core::call::{Calls, Notice, View};
 use shackline_core::client::Event;
@@ -11,6 +11,7 @@ use shackline_core::transmit::{Sent, Transmitter};
 use shackline_core::voice::{Output, Receiver};
 
 use crate::audio::{Microphone, Player};
+use crate::library::About;
 use crate::record::Recorder;
 use crate::{hint, keyboard, say};
 
@@ -142,7 +143,15 @@ pub struct Talk {
     gaps: u64,
     /// Muted by the user in a full duplex call.
     muted: bool,
+    /// Where the present transmission goes, and when it began; and its audio so far.
+    over: Option<(u32, bool, SystemTime)>,
+    voice: Vec<i16>,
+    /// Transmissions finished and waiting to be saved.
+    recorded: Vec<(About, Vec<i16>)>,
 }
+
+/// Longest single recording of our own transmission (five minutes).
+const LONGEST_OWN: usize = 8000 * 300;
 
 enum Target {
     Group(u32),
@@ -151,7 +160,33 @@ enum Target {
 
 impl Talk {
     pub fn new(transmitter: Transmitter, group: Option<u32>, file: Option<Vec<i16>>) -> Self {
-        Talk { transmitter, group, file, source: None, gaps: 0, muted: false }
+        Talk { transmitter, group, file, source: None, gaps: 0, muted: false, over: None, voice: Vec::new(), recorded: Vec::new() }
+    }
+
+    fn begin(&mut self, to: u32, private: bool) {
+        self.over = Some((to, private, SystemTime::now()));
+        self.voice.clear();
+    }
+
+    /// Sets aside what has been transmitted, to be saved.
+    fn set_aside(&mut self) {
+        let Some((group, private, time)) = self.over else { return };
+        if !self.voice.is_empty() {
+            let about = About { time, sent: true, private, group, source: 0 };
+            self.recorded.push((about, std::mem::take(&mut self.voice)));
+        }
+    }
+
+    /// Transmits `samples`, and keeps them for the recording.
+    fn send_voice(&mut self, samples: &[i16], out: &mut Vec<Vec<u8>>) {
+        self.transmitter.push(samples, out);
+        self.voice.extend_from_slice(samples);
+        if self.voice.len() >= LONGEST_OWN
+            && let Some((to, private, _)) = self.over
+        {
+            self.set_aside();
+            self.begin(to, private);
+        }
     }
 
     fn open_source(&self, now: Instant) -> Option<Source> {
@@ -177,6 +212,7 @@ impl Talk {
         self.muted = !live;
         self.source = Some(source.unwrap_or(Source::Silence { started: now, sent: 0 }));
         self.transmitter.start_duplex(call, peer, now);
+        self.begin(peer, true);
         say(if live {
             hint(">>> YOUR MICROPHONE IS LIVE.", " Press Enter to mute or unmute; type h and Enter to hang up.")
         } else {
@@ -212,10 +248,12 @@ impl Talk {
         let to = match target {
             Target::Group(group) => {
                 self.transmitter.start(group, uuid::Uuid::new_v4().into_bytes(), now, out);
+                self.begin(group, false);
                 format!("on group {group}")
             }
             Target::Turn(call, peer) => {
                 self.transmitter.start_turn(call, peer, now, out);
+                self.begin(peer, true);
                 format!("to {peer}")
             }
         };
@@ -227,15 +265,18 @@ impl Talk {
     fn feed(&mut self, now: Instant, out: &mut Vec<Vec<u8>>) -> bool {
         match &mut self.source {
             Some(Source::Microphone(m)) => {
-                self.transmitter.push(&m.read(), out);
+                let heard = m.read();
+                self.send_voice(&heard, out);
                 false
             }
             Some(Source::File { started, sent }) => {
                 let file = self.file.as_deref().unwrap_or_default();
-                let due = ((now.duration_since(*started).as_millis() as usize) * 8).min(file.len());
-                self.transmitter.push(&file[*sent..due], out);
+                let length = file.len();
+                let due = ((now.duration_since(*started).as_millis() as usize) * 8).min(length);
+                let next = file[*sent..due].to_vec();
                 *sent = due;
-                if due < file.len() {
+                self.send_voice(&next, out);
+                if due < length {
                     return false;
                 }
                 if !self.transmitter.duplex() {
@@ -270,6 +311,8 @@ impl Talk {
     fn finished(&mut self, sent: Option<Sent>, why: &str) {
         self.close_source();
         let gaps = std::mem::take(&mut self.gaps);
+        self.set_aside();
+        self.over = None;
         let Some(sent) = sent else { return };
         let level = u32::from(sent.peak) * 100 / 32767;
         let to = if sent.private { format!("to {}", sent.to) } else { format!("to group {}", sent.to) };
@@ -399,8 +442,22 @@ impl Station {
                 receiver.finish("disconnected", now, &mut |o| sinks.take(o));
             }
         }
+        self.save_own();
         // The speaker is silenced while we talk, except in full duplex (use a headset).
         self.sinks.mute = self.talk.as_ref().is_some_and(|t| t.transmitter.active() && !t.transmitter.duplex());
+    }
+
+    /// Saves what we have finished transmitting.
+    fn save_own(&mut self) {
+        let Some(talk) = &mut self.talk else { return };
+        for (mut about, samples) in talk.recorded.drain(..) {
+            about.source = talk.transmitter.issi();
+            if let Some(r) = &self.sinks.recorder
+                && let Err(e) = r.sent(about, &samples)
+            {
+                say(format!("could not save what you sent: {e}"));
+            }
+        }
     }
 
     fn command(&mut self, command: Command, now: Instant, out: &mut Vec<Vec<u8>>) {

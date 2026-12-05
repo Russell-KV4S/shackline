@@ -6,6 +6,8 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 
+use crate::library;
+
 /// Set by tests, so that they leave the user's settings and passwords alone.
 const TEST_FOLDER: &str = "SHACKLINE_DATA_DIR";
 
@@ -21,8 +23,10 @@ pub struct Settings {
     pub groups: Vec<u32>,
     /// Where the talk button transmits.
     pub talk: Option<u32>,
-    /// Save each call heard.
-    pub record: bool,
+    /// The user has turned off saving what is heard and sent.
+    pub no_recordings: bool,
+    /// Most recordings kept; zero for the usual number.
+    pub recordings: u32,
     /// Whether the password is in the secure store.
     pub remember: bool,
     /// The talk button is pressed to start and again to stop, instead of held.
@@ -35,6 +39,20 @@ pub struct Settings {
     pub messages: bool,
     /// The callsign list is only fetched when the user asks.
     pub manual_list: bool,
+}
+
+impl Settings {
+    pub fn most_recordings(&self) -> u32 {
+        match self.recordings {
+            0 => library::KEEP,
+            n => n.clamp(library::FEWEST, library::MOST),
+        }
+    }
+}
+
+/// Where recordings go.
+pub fn recordings_folder() -> Option<PathBuf> {
+    home().map(|h| h.join("Shackline-recordings"))
 }
 
 pub fn home() -> Option<PathBuf> {

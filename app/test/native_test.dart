@@ -21,6 +21,7 @@ void main() {
     expect(engine.stop(), containsPair('ok', true));
     expect(engine.prefer({'latch': true}), containsPair('ok', true));
     expect(engine.load(), containsPair('latch', true));
+    expect(engine.recordings({'cmd': 'status'}), containsPair('playing', null));
     expect(engine.directory({'cmd': 'status'}), containsPair('count', 0));
     expect(engine.directory({'cmd': 'lookup', 'ids': [1234567]}), containsPair('stations', isEmpty));
   }, skip: skip);

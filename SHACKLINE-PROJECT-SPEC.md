@@ -17,6 +17,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Text messages: send, delivery state (section 7a) | yes | yes, against the stand-in server | **no** |
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
+| Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -32,7 +33,7 @@ Platforms: Windows x64 only so far.
 |---|---|
 | `core` (`shackline-core`) | `proto` messages, `client` login and connection, `sds` text, `voice` call reception, `call` individual calls, `transmit` push-to-talk. No interface or audio device code |
 | `codec` (`shackline-codec`) | ETSI speech coder and decoder behind the `SpeechEncoder` and `SpeechDecoder` traits |
-| `engine` (`shackline-engine`) | `audio` playback and microphone, `record` WAV files, `station` ties calls to them and acts on commands, `engine` runs a connection on its own thread, `store` settings and password, `ffi` the C interface |
+| `engine` (`shackline-engine`) | `audio` playback and microphone, `record` WAV files, `library` the app's recordings, `replay` playing them, `station` ties calls to them and acts on commands, `engine` runs a connection on its own thread, `store` settings and password, `ffi` the C interface |
 | `cli` (`shackline`) | Command line program |
 | `app` | Flutter interface (section 11); `tools/build-app.ps1` builds it outside the project |
 | `tools/fetch-codec.ps1` | Places ETSI's source outside the project |
@@ -86,7 +87,7 @@ Sources: the [Brew specification](https://wiki.tetrapack.online/tetra/specificat
 - A call ends on idle or release, on replacement, after 15 s without voice, on disconnect, or at ten minutes. Late voice for a recently announced call reopens it.
 - The decoder is reset at the start of each call.
 - Playback: resampled to the device rate; starts after 240 ms is queued (or the call ends); never more than 3 s behind.
-- Recordings: `<date>-<time>-g<group>-<source>.wav` (16-bit mono, 8 kHz) and a `.blocks` file holding, per block, milliseconds since the call started (u32, little-endian) and the 36 octets. Default folder `Shackline-recordings` in the user folder.
+- Recordings made by the command line program (the app's are in section 7c): `<date>-<time>-g<group>-<source>.wav` (16-bit mono, 8 kHz) and a `.blocks` file holding, per block, milliseconds since the call started (u32, little-endian) and the 36 octets. Default folder `Shackline-recordings` in the user folder.
 - After each call the program reports audio length, arrival span, longest gap, delay before the end, control octets seen and unusable frames.
 
 ### Transmitting
@@ -162,6 +163,20 @@ Turns DMR IDs into callsigns and names. **Not yet seen working against RadioID i
 - A made-up list of 300,000 rows (21 MB) was taken in in 1.2 s; a callsign search took 16 ms.
 - Code: `core/src/directory.rs` (read, search, fetch), `engine/src/directory.rs` (copy on disk, background thread).
 
+## 7c. Recordings in the app
+
+Modelled on the replay in the owner's NodeX app. **Not yet tried on TetraX.**
+
+- What is received and what we send are saved as 16-bit mono 8 kHz WAV files in `Shackline-recordings` in the user folder, listed in `index.json` there. **Saving is on unless turned off** (Settings > Recordings). The earlier "Save calls" choice is ignored.
+- Names: `YYYYMMDD-HHMMSS-g<group>-<source>.wav`, `...-private-<source>.wav`, `...-sent-g<group>.wav`, `...-sent-private-<ID>.wav`.
+- Received audio is what the decoder produced. Our own is what the microphone gave, one clip per transmission or turn, at most 5 minutes; silence sent while muted in full duplex is left out. Clips under 300 ms are not kept.
+- Limit: 25, 50 (default), 100 or 200. The oldest go first; lowering the limit asks before deleting.
+- Combine: two or more, oldest first, 400 ms apart, at most 2 hours, optional name. The originals are kept; the result counts toward the limit.
+- Only files named in the index are ever deleted or listed, so WAV files saved there before (and the command line program's) are left alone. A damaged index is set aside as `index.damaged.json`.
+- Replay plays on the default output and transmits nothing. It stops on talking, an incoming call, leaving the page or disconnecting, and is refused while transmitting. Live audio that arrives during a replay is not muted.
+- Screen: a replay button on the top bar (and on the login screen), with a dot while something received has not been replayed; "Last received" with one button; All / Received / Sent; per recording play, show the file, delete; select to combine or delete; **Clear** asks first.
+- Code: `engine/src/library.rs`, `engine/src/replay.rs`, `app/lib/recordings.dart`. The files hold other people's voices: never commit them.
+
 ## 8. Codec build
 
 - Source: ETSI's `C-CODE`, expected in `.shackline\etsi-codec\C-CODE` in the user folder, or `SHACKLINE_CODEC_DIR`. Not part of this project.
@@ -180,9 +195,9 @@ Turns DMR IDs into callsigns and names. **Not yet seen working against RadioID i
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 25 checks: login, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 69 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 84 checks of the app's C interface against the stand-in server |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 23 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 27 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 The voice test needs the reference programs and encoded speech made by `codec-test\test_codec.py`. Add `--play` for a one-second playback check. The stand-in server reflects our reading of the protocol, not TetraX itself.
 
@@ -213,21 +228,22 @@ The voice test needs the reference programs and encoded speech made by `codec-te
 
 ### Engine interface
 
-The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
+The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
 
 - Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`).
 - `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
-- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`.
+- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once).
+- `tx_recordings`: `{"cmd": "list" | "status" | "play" (id) | "stop" | "delete" (ids) | "clear" | "combine" (ids, title) | "reveal" (id)}`. Replies give `revision`, `playing` (`id`, `at`, `of`) and `problem`; `list` adds `clips`, `on`, `most`, `folder`. `tx_poll` also gives `recordings`, the revision. Showing a file is only tried on Windows.
 - `tx_directory` works the callsign list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text)}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
 
 ### Screens
 
 - Look (chosen 4 December 2026): a light operator console, Segoe UI and Consolas, with Shackline's own mark (a roof over three bars) in the bar and as the program icon (`tools/make-icon.py`). The earlier icon was Flutter's default logo.
-- Top bar: menu button, mark and name, callsign and DMR ID, connection state, message button with a count of unread messages.
+- Top bar: menu button, mark and name, callsign and DMR ID, connection state, replay button (section 7c), message button with a count of unread messages.
 - Left menu (hideable; remembered): talkgroups, add, call a station; at its foot **Settings** and **Disconnect**. Below 820 pixels wide it opens over the screen. Leaving a talkgroup asks first, because it restarts the connection.
 - Middle: a banner for who is speaking or the state of a call, "Last heard" with the engine's log behind a second tab, and the talk bar (dark when ready, red only on air). Clicking a station puts its ID in the call box; the speech-bubble button on a row starts a message to it.
 - Right: message panel (hideable; remembered). Send to a station or talkgroup, reply, delivery state. It shares the width when the middle keeps at least 460 pixels, otherwise it covers the screen. Messages are kept only while the program runs.
-- Settings screen: **Login** (ID, network, talkgroups, password, call saving, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
+- Settings screen: **Login** (ID, network, talkgroups, password, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Recordings** (save on or off, how many to keep, space used, folder, open), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
 - On startup the app connects by itself when the ID is saved and the password is remembered; otherwise, or if the login is refused, it shows the login screen. Connecting transmits nothing.
 
 - Where the list knows an ID, the callsign is shown in its place (receiving banner, call titles, last heard, messages, talk button), with name and ID beneath. Stations can be called or written to by callsign; where a callsign has several IDs the user picks one. With no callsign typed, the user's own is taken from the list.

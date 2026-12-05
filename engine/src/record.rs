@@ -1,14 +1,19 @@
-//! Saves each call as a WAV file, with the voice blocks it was made from.
+//! Saves each call as a WAV file. The command line program keeps the voice blocks
+//! beside it; the app keeps an index of what it saved, what it sent too.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use shackline_core::voice::SAMPLE_RATE;
 
+use crate::library::{About, Library};
+use crate::store;
+
 struct Call {
     name: String,
+    about: About,
     started: Instant,
     samples: Vec<i16>,
     /// For each block: milliseconds since the start (u32, little-endian) and its 36 octets.
@@ -17,18 +22,38 @@ struct Call {
 
 pub struct Recorder {
     folder: PathBuf,
+    /// Saving for the app: indexed, limited, and as the user's settings say.
+    indexed: bool,
     call: Option<Call>,
 }
 
 impl Recorder {
     pub fn new(folder: PathBuf) -> Self {
-        Recorder { folder, call: None }
+        Recorder { folder, indexed: false, call: None }
+    }
+
+    pub fn indexed(folder: PathBuf) -> Self {
+        Recorder { folder, indexed: true, call: None }
+    }
+
+    fn keep(&self, about: About, samples: &[i16]) -> io::Result<Option<PathBuf>> {
+        let settings = store::load();
+        if settings.no_recordings {
+            return Ok(None);
+        }
+        Library::new(self.folder.clone()).add(about, samples, settings.most_recordings())
+    }
+
+    /// Saves something we transmitted. Only the app does.
+    pub fn sent(&self, about: About, samples: &[i16]) -> io::Result<Option<PathBuf>> {
+        if self.indexed { self.keep(about, samples) } else { Ok(None) }
     }
 
     pub fn start(&mut self, group: u32, source: u32, private: bool) {
         let with = if private { format!("private-{source}") } else { format!("g{group}-{source}") };
         let name = format!("{}-{with}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
-        self.call = Some(Call { name, started: Instant::now(), samples: Vec::new(), blocks: Vec::new() });
+        let about = About { time: SystemTime::now(), sent: false, private, group, source };
+        self.call = Some(Call { name, about, started: Instant::now(), samples: Vec::new(), blocks: Vec::new() });
     }
 
     pub fn add(&mut self, data: &[u8], samples: &[i16]) {
@@ -42,6 +67,9 @@ impl Recorder {
     /// Writes the call, if it had any audio, and returns the WAV file's path.
     pub fn finish(&mut self) -> io::Result<Option<PathBuf>> {
         let Some(call) = self.call.take().filter(|c| !c.samples.is_empty()) else { return Ok(None) };
+        if self.indexed {
+            return self.keep(call.about, &call.samples);
+        }
         fs::create_dir_all(&self.folder)?;
         // Never overwrite: two calls can share a second.
         let (path, mut file) = (1..)
@@ -59,7 +87,7 @@ impl Recorder {
 }
 
 /// 16 bit mono PCM.
-fn wav(samples: &[i16]) -> Vec<u8> {
+pub(crate) fn wav(samples: &[i16]) -> Vec<u8> {
     let bytes = samples.len() as u32 * 2;
     let mut w = Vec::with_capacity(44 + bytes as usize);
     w.extend(b"RIFF");

@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'recordings.dart';
 import 'session.dart';
 import 'theme.dart';
 
@@ -93,6 +94,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const Text('Settings', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                   _section('Login', _login()),
                   _section('Talk button', _talkButton()),
+                  _section('Recordings', _recordings()),
                   _section('Callsigns', _callsigns()),
                   _section('About', const [
                     Text('Shackline is an independent program that works with FreeSTAR TetraX. It is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack.'),
@@ -142,7 +144,6 @@ class _SettingsPageState extends State<SettingsPage> {
         _fact('Network', 'FreeSTAR TetraX, tetra.freestar.network'),
         _fact('Talkgroups', session.groups.isEmpty ? 'None' : session.groups.join(', ')),
         _fact('Password', session.remember && session.hasPassword ? 'Saved in the secure store on this computer' : 'Not saved; asked for at the next start'),
-        _fact('Save calls', session.record ? 'On, in Shackline-recordings in your user folder' : 'Off'),
       ],
       TextField(
         key: const Key('settings-callsign'),
@@ -174,6 +175,61 @@ class _SettingsPageState extends State<SettingsPage> {
           alignment: Alignment.centerLeft,
           child: TextButton(style: TextButton.styleFrom(padding: EdgeInsets.zero), onPressed: session.forgetPassword, child: const Text('Forget the saved password')),
         ),
+    ];
+  }
+
+  /// Fewer means deleting at once, so that is asked first.
+  Future<void> _keep(int most) async {
+    final over = session.recordings.length - most;
+    if (over > 0) {
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Keep only $most recordings?'),
+          content: Text('The oldest $over will be deleted.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete them')),
+          ],
+        ),
+      );
+      if (sure != true || !mounted) return;
+    }
+    session.setRecordingsMost(most);
+  }
+
+  List<Widget> _recordings() {
+    final choices = {25, 50, 100, 200, session.recordingsMost}.toList()..sort();
+    final bytes = session.recordings.fold(0, (t, r) => t + r.size);
+    return [
+      SwitchListTile(
+        key: const Key('saving'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Save what I hear and send', style: TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: const Text('So you can replay it. Kept on this computer only.', style: TextStyle(color: Palette.soft, fontSize: 12)),
+        value: session.saving,
+        onChanged: session.setSaving,
+      ),
+      Row(
+        spacing: 12,
+        children: [
+          const Text('Keep the newest'),
+          DropdownButton<int>(
+            key: const Key('keep'),
+            value: session.recordingsMost,
+            items: [for (final n in choices) DropdownMenuItem(value: n, child: Text('$n'))],
+            onChanged: (n) {
+              if (n != null && n != session.recordingsMost) _keep(n);
+            },
+          ),
+        ],
+      ),
+      Text('Now ${session.recordings.length}, using ${sizeText(bytes)}.', style: const TextStyle(fontWeight: FontWeight.w600)),
+      if (session.recordingsFolder.isNotEmpty) SelectableText(session.recordingsFolder, style: mono.copyWith(fontSize: 12, color: Palette.soft)),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(onPressed: () => openRecordings(context, session), child: const Text('Open recordings')),
+      ),
     ];
   }
 

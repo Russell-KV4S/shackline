@@ -119,6 +119,55 @@ class Listing {
   final bool auto;
 }
 
+/// A saved over, heard or sent.
+class Recording {
+  Recording.from(Json j)
+      : id = j['id'] as String,
+        time = DateTime.fromMillisecondsSinceEpoch(j['time'] as int? ?? 0),
+        sent = j['sent'] == true,
+        combined = j['combined'] == true,
+        private = j['private'] == true,
+        group = j['group'] as int? ?? 0,
+        source = j['source'] as int? ?? 0,
+        seconds = (j['seconds'] as num? ?? 0).toDouble(),
+        size = j['size'] as int? ?? 0,
+        unheard = j['unheard'] == true,
+        title = j['title'] as String? ?? '';
+
+  final String id;
+  final DateTime time;
+  final bool sent;
+
+  /// Joined from others.
+  final bool combined;
+
+  /// An individual call.
+  final bool private;
+
+  /// The talkgroup, or the other station; zero if mixed.
+  final int group;
+
+  /// Who spoke; zero if more than one.
+  final int source;
+  final double seconds;
+  final int size;
+
+  /// Received and not yet replayed.
+  final bool unheard;
+
+  /// A name given to a combined recording.
+  final String title;
+}
+
+/// The recording being replayed, and how far it has got, in seconds.
+class Replaying {
+  const Replaying(this.id, this.at, this.of);
+
+  final String id;
+  final double at;
+  final double of;
+}
+
 class Session extends ChangeNotifier {
   Session(this.backend, {this.clock = DateTime.now}) {
     try {
@@ -126,7 +175,6 @@ class Session extends ChangeNotifier {
       id = saved['id'] as int? ?? 0;
       groups = List<int>.from(saved['groups'] as List? ?? const []);
       talkGroup = saved['talk'] as int?;
-      record = saved['record'] == true;
       remember = saved['remember'] == true;
       hasPassword = saved['has_password'] == true;
       latch = saved['latch'] == true;
@@ -137,10 +185,12 @@ class Session extends ChangeNotifier {
       error = 'Cannot read the settings: $e';
     }
     _askList({'cmd': 'status'});
+    refreshRecordings();
   }
 
   static const _every = Duration(milliseconds: 100);
   static const _listEvery = Duration(milliseconds: 500);
+  static const _replayEvery = Duration(milliseconds: 100);
   static const _ringEvery = Duration(seconds: 3);
   static const _logLength = 500;
   static const _historyLength = 200;
@@ -161,7 +211,6 @@ class Session extends ChangeNotifier {
   // Settings.
   int id = 0;
   List<int> groups = [];
-  bool record = false;
   bool remember = false;
   bool hasPassword = false;
 
@@ -188,6 +237,21 @@ class Session extends ChangeNotifier {
   final Map<int, Person?> _people = {};
   Timer? _listTimer;
 
+  // Recordings.
+  /// Newest first.
+  List<Recording> recordings = [];
+
+  /// Whether what is heard and sent is being saved.
+  bool saving = true;
+  int recordingsMost = 50;
+  String recordingsFolder = '';
+  Replaying? replaying;
+
+  /// Why the last replay or change to the recordings failed.
+  String? replayProblem;
+  int _recordingsRevision = 0;
+  Timer? _replayTimer;
+
   /// Kept only while the program runs, to reconnect when talkgroups change.
   String _password = '';
 
@@ -209,6 +273,94 @@ class Session extends ChangeNotifier {
 
   Timer? _timer;
   Timer? _ring;
+
+  bool get hasUnheard => recordings.any((r) => r.unheard);
+
+  void refreshRecordings() => _askRecordings({'cmd': 'list'});
+
+  /// Plays a recording, or stops it if it is the one playing.
+  void replay(String id) {
+    if (replaying?.id == id) return stopReplay();
+    _askRecordings({'cmd': 'play', 'id': id});
+    // Playing it marks it as heard.
+    if (replayProblem == null) refreshRecordings();
+  }
+
+  void stopReplay() {
+    if (replaying != null) _askRecordings({'cmd': 'stop'});
+  }
+
+  void deleteRecordings(List<String> ids) {
+    _askRecordings({'cmd': 'delete', 'ids': ids});
+    refreshRecordings();
+  }
+
+  void clearRecordings() {
+    _askRecordings({'cmd': 'clear'});
+    refreshRecordings();
+  }
+
+  /// Returns why not, if they could not be combined.
+  String? combineRecordings(List<String> ids, String title) {
+    _askRecordings({'cmd': 'combine', 'ids': ids, 'title': title});
+    final problem = replayProblem;
+    refreshRecordings();
+    return problem;
+  }
+
+  /// Shows the file in the file manager; returns why not.
+  String? revealRecording(String id) {
+    _askRecordings({'cmd': 'reveal', 'id': id});
+    return replayProblem;
+  }
+
+  void setSaving(bool on) {
+    saving = on;
+    _prefer({'record': on});
+  }
+
+  void setRecordingsMost(int most) {
+    recordingsMost = most;
+    _prefer({'recordings': most});
+    refreshRecordings();
+  }
+
+  /// Asks about the recordings, and keeps asking while one is playing. Trouble
+  /// here is kept apart from the connection's [error].
+  void _askRecordings(Json request) {
+    Json reply;
+    try {
+      reply = backend.recordings(request);
+    } catch (e) {
+      reply = {'error': '$e'};
+    }
+    final refused = reply['error'] as String?;
+    final problem = refused ?? reply['problem'] as String?;
+    if (problem != null) log.add(problem);
+    // A question about progress must not wipe out the answer to something asked.
+    if (request['cmd'] != 'status' && request['cmd'] != 'list' || problem != null) replayProblem = problem;
+    if (refused != null) {
+      notifyListeners();
+      return;
+    }
+    final clips = reply['clips'] as List?;
+    if (clips != null) {
+      recordings = [for (final c in clips) Recording.from(c as Json)];
+      saving = reply['on'] != false;
+      recordingsMost = reply['most'] as int? ?? recordingsMost;
+      recordingsFolder = reply['folder'] as String? ?? '';
+      _recordingsRevision = reply['revision'] as int? ?? 0;
+    }
+    final p = reply['playing'] as Json?;
+    replaying = p == null ? null : Replaying(p['id'] as String, (p['at'] as num).toDouble(), (p['of'] as num).toDouble());
+    if (replaying != null) {
+      _replayTimer ??= Timer.periodic(_replayEvery, (_) => _askRecordings({'cmd': 'status'}));
+    } else {
+      _replayTimer?.cancel();
+      _replayTimer = null;
+    }
+    notifyListeners();
+  }
 
   /// Who an ID belongs to, if the list says.
   Person? who(int id) {
@@ -268,7 +420,7 @@ class Session extends ChangeNotifier {
   }
 
   /// Connects with what is set; returns false and sets [error] if it cannot.
-  bool connect({required int id, String password = '', required List<int> groups, int? talk, required bool record, required bool remember}) {
+  bool connect({required int id, String password = '', required List<int> groups, int? talk, required bool remember}) {
     final unique = groups.toSet().toList();
     final chosen = unique.contains(talk) ? talk : unique.firstOrNull;
     if (password.isNotEmpty) _password = password;
@@ -284,7 +436,6 @@ class Session extends ChangeNotifier {
           'password': _password,
           'groups': unique,
           'talk': chosen,
-          'record': record,
           'remember': remember,
         }));
     if (reply == null) {
@@ -294,7 +445,6 @@ class Session extends ChangeNotifier {
     }
     this.id = id;
     this.groups = unique;
-    this.record = record;
     this.remember = remember;
     if (!remember) hasPassword = false;
     _clear();
@@ -310,12 +460,12 @@ class Session extends ChangeNotifier {
   /// login screen is only needed when something is missing.
   void connectSaved() {
     if (open || id < 1000000 || !remember || !hasPassword) return;
-    connect(id: id, groups: groups, talk: talkGroup, record: record, remember: remember);
+    connect(id: id, groups: groups, talk: talkGroup, remember: remember);
   }
 
   /// Changing talkgroups means logging in again.
   void setGroups(List<int> next, {int? talk}) {
-    connect(id: id, groups: next, talk: talk ?? talkGroup, record: record, remember: remember);
+    connect(id: id, groups: next, talk: talk ?? talkGroup, remember: remember);
   }
 
   void disconnect() {
@@ -324,6 +474,8 @@ class Session extends ChangeNotifier {
     poll();
     error = null;
     _closed();
+    // Whatever was being heard has just been saved.
+    refreshRecordings();
     notifyListeners();
   }
 
@@ -423,6 +575,8 @@ class Session extends ChangeNotifier {
 
   void press() {
     if (held) return;
+    // A replay must not be picked up and transmitted.
+    stopReplay();
     held = true;
     _wentOut = false;
     _waited = 0;
@@ -451,6 +605,9 @@ class Session extends ChangeNotifier {
 
   /// Ends the connection as the program closes.
   void shutDown() {
+    stopReplay();
+    _replayTimer?.cancel();
+    _replayTimer = null;
     _listTimer?.cancel();
     _listTimer = null;
     _timer?.cancel();
@@ -467,6 +624,8 @@ class Session extends ChangeNotifier {
     final lines = List<String>.from(s['log'] as List? ?? const []);
     log.addAll(lines);
     if (log.length > _logLength) log.removeRange(0, log.length - _logLength);
+    final saved = s['recordings'] as int?;
+    if (saved != null && saved != _recordingsRevision) refreshRecordings();
     final notes = [for (final n in s['texts'] as List? ?? const []) n as Json];
     _hear(notes);
     final h = s['heard'] as Json?;
@@ -532,6 +691,8 @@ class Session extends ChangeNotifier {
       _ring?.cancel();
       _ring = null;
     } else if (_ring == null) {
+      // The ringing must be heard.
+      stopReplay();
       SystemSound.play(SystemSoundType.alert);
       _ring = Timer.periodic(_ringEvery, (_) => SystemSound.play(SystemSoundType.alert));
     }

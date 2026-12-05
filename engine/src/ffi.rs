@@ -13,7 +13,8 @@ use shackline_core::text::Note;
 
 use crate::engine::{Engine, Link, Options, Snapshot};
 use crate::station::Command;
-use crate::{directory, record, store};
+use crate::library::{Clip, Library};
+use crate::{directory, library, record, replay, store};
 
 const SERVER: &str = "https://tetra.freestar.network";
 
@@ -53,8 +54,6 @@ struct Start {
     #[serde(default)]
     talk: Option<u32>,
     #[serde(default)]
-    record: bool,
-    #[serde(default)]
     remember: bool,
     // The rest are for testing.
     #[serde(default)]
@@ -73,13 +72,9 @@ fn start(request: &str) -> Result<Value, String> {
         s.password
     };
     let send = s.send.map(|path| record::read_wav(path.as_ref()).map_err(|e| format!("{path}: {e}"))).transpose()?;
-    let folder = if s.record {
-        Some(store::home().ok_or("no folder for recordings")?.join("Shackline-recordings"))
-    } else {
-        None
-    };
+    let folder = store::recordings_folder();
     let before = store::load();
-    let settings = store::Settings { id: s.id, groups: s.groups.clone(), talk: s.talk, record: s.record, remember: s.remember, ..before.clone() };
+    let settings = store::Settings { id: s.id, groups: s.groups.clone(), talk: s.talk, remember: s.remember, ..before.clone() };
 
     let mut running = engine();
     if let Some(old) = running.take() {
@@ -155,6 +150,10 @@ struct Preferences {
     callsign: Option<String>,
     hide_menu: Option<bool>,
     messages: Option<bool>,
+    /// Whether to save what is heard and sent.
+    record: Option<bool>,
+    /// Most recordings kept.
+    recordings: Option<u32>,
 }
 
 fn callsign(text: &str) -> Result<String, String> {
@@ -181,7 +180,16 @@ fn prefer(request: &str) -> Result<Value, String> {
     if let Some(open) = p.messages {
         settings.messages = open;
     }
+    if let Some(record) = p.record {
+        settings.no_recordings = !record;
+    }
+    if let Some(most) = p.recordings {
+        settings.recordings = most.clamp(library::FEWEST, library::MOST);
+    }
     store::save(&settings).map_err(|e| e.to_string())?;
+    if p.recordings.is_some() {
+        library()?.limit(settings.most_recordings()).map_err(|e| e.to_string())?;
+    }
     Ok(json!({ "ok": true }))
 }
 
@@ -251,6 +259,91 @@ fn about(request: &str) -> Result<Value, String> {
     }))
 }
 
+fn library() -> Result<Library, String> {
+    store::recordings_folder().map(Library::new).ok_or_else(|| "no folder for recordings".to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Recordings {
+    /// Everything kept.
+    List,
+    /// What is playing.
+    Status,
+    Play { id: String },
+    Stop,
+    Delete { ids: Vec<String> },
+    Clear,
+    Combine { ids: Vec<String>, #[serde(default)] title: String },
+    /// Show a recording in the file manager, to copy or share it.
+    Reveal { id: String },
+}
+
+fn clip(c: &Clip) -> Value {
+    serde_json::to_value(c).unwrap_or_default()
+}
+
+/// Opens the file manager with `path` picked out.
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    use std::process::Command as Program;
+    #[cfg(windows)]
+    let started = {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads its argument its own way; a Windows file name cannot hold a quote.
+        Program::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let started = Program::new("open").arg("-R").arg(path).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let started = Program::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn();
+    started.map(drop).map_err(|e| format!("cannot open the file manager: {e}"))
+}
+
+fn recordings(request: &str) -> Result<Value, String> {
+    let request: Recordings = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    let library = library()?;
+    let said = |e: std::io::Error| e.to_string();
+    let found = |id: &str| library.path(id).ok_or("that recording is no longer there");
+    let settings = store::load();
+    let mut combined = None;
+    let mut listing = false;
+    match request {
+        Recordings::List => listing = true,
+        Recordings::Status => {}
+        Recordings::Play { id } => {
+            replay::play(id.clone(), &found(&id)?)?;
+            library.heard(&id).map_err(said)?;
+        }
+        Recordings::Stop => replay::stop(),
+        Recordings::Delete { ids } => {
+            if replay::playing().is_some_and(|p| ids.contains(&p.id)) {
+                replay::stop();
+            }
+            library.delete(&ids).map_err(said)?;
+        }
+        Recordings::Clear => {
+            replay::stop();
+            library.clear().map_err(said)?;
+        }
+        Recordings::Combine { ids, title } => combined = Some(library.combine(&ids, &title, settings.most_recordings())?.id),
+        Recordings::Reveal { id } => reveal(&found(&id)?)?,
+    }
+    let mut value = json!({
+        "revision": library::revision(),
+        "playing": replay::playing().map(|p| json!({ "id": p.id, "at": p.at, "of": p.of })),
+        // Not "error", which would mean the request itself was refused.
+        "problem": replay::problem(),
+        "combined": combined,
+    });
+    if listing {
+        value["clips"] = library.list().map_err(said)?.iter().map(clip).collect();
+        value["on"] = (!settings.no_recordings).into();
+        value["most"] = settings.most_recordings().into();
+        value["folder"] = library.folder().display().to_string().into();
+    }
+    Ok(value)
+}
+
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Idle => "idle",
@@ -279,6 +372,7 @@ fn describe(s: Snapshot) -> Value {
         "error": s.error,
         "log": s.log,
         "texts": s.texts.iter().map(note).collect::<Vec<_>>(),
+        "recordings": library::revision(),
         "talk_group": status.talk_group,
         "transmitting": status.transmitting,
         "muted": status.muted,
@@ -346,6 +440,17 @@ pub unsafe extern "C" fn tx_directory(request: *const c_char) -> *mut c_char {
     reply(move || about(request?))
 }
 
+/// The recordings, and replaying them, connected or not.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_recordings(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || recordings(request?))
+}
+
 /// The state of the connection, and new messages.
 #[unsafe(no_mangle)]
 pub extern "C" fn tx_poll() -> *mut c_char {
@@ -356,6 +461,7 @@ pub extern "C" fn tx_poll() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn tx_stop() -> *mut c_char {
     reply(|| {
+        replay::stop();
         let old = engine().take();
         if let Some(old) = old {
             old.stop();

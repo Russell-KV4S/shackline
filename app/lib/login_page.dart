@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'main.dart';
+import 'recordings.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'theme.dart';
@@ -22,7 +23,6 @@ class _LoginPageState extends State<LoginPage> {
   final _password = TextEditingController();
   late final _callsign = TextEditingController(text: widget.session.callsign);
   late bool _remember = widget.session.remember;
-  late bool _record = widget.session.record;
 
   @override
   void dispose() {
@@ -44,7 +44,6 @@ class _LoginPageState extends State<LoginPage> {
       password: _password.text,
       groups: parseGroups(_groups.text)!,
       talk: widget.session.talkGroup,
-      record: _record,
       remember: _remember,
     );
   }
@@ -53,7 +52,7 @@ class _LoginPageState extends State<LoginPage> {
   Widget build(BuildContext context) {
     final session = widget.session;
     return Scaffold(
-      appBar: TopBar(trailing: [SettingsButton(session)]),
+      appBar: TopBar(trailing: [RecordingsButton(session), SettingsButton(session)]),
       body: Align(
         alignment: Alignment.topCenter,
         child: SingleChildScrollView(
@@ -116,12 +115,7 @@ class _LoginPageState extends State<LoginPage> {
                     onFieldSubmitted: (_) => _connect(),
                     validator: (v) => parseGroups(v ?? '') == null ? 'Talkgroups are numbers from 1 to 16777215' : null,
                   ),
-                  Column(
-                    children: [
-                      _option('Remember the password', "Kept in the system's secure store. Shackline then connects as it starts.", _remember, (v) => _remember = v),
-                      _option('Save calls I hear', 'In Shackline-recordings in your user folder', _record, (v) => _record = v),
-                    ],
-                  ),
+                  _option('Remember the password', "Kept in the system's secure store. Shackline then connects as it starts.", _remember, (v) => _remember = v),
                   FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: Palette.text, minimumSize: const Size.fromHeight(48)),
                     onPressed: _connect,

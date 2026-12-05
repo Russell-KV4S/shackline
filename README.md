@@ -11,6 +11,7 @@ Shackline is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack. I
 | Feature | State |
 |---|---|
 | Talkgroups, push-to-talk, parrot | Used on TetraX |
+| Recordings: replay what you heard and sent | Built; **not yet tried on TetraX** |
 | Individual calls, half and full duplex | Used on TetraX from the command line; not yet from the app |
 | Text messages | Receiving and sending built; **not yet seen on TetraX** |
 | Callsigns and names for DMR IDs (RadioID.net list) | Built; **not yet tried against RadioID itself** |
@@ -42,6 +43,8 @@ The program is built to `.shackline\app-build\build\windows\x64\runner\Release\s
 3. The menu button shows or hides talkgroups and the dialler. The speech-bubble button shows or hides messages.
 4. To call a station, type its ID or callsign and press **Call** or **Full duplex call**.
 5. Stations show by callsign once the [RadioID.net](https://radioid.net) list is on your computer. Shackline fetches it when it starts and again when it is over a week old; **Settings > Callsigns** can turn that off, fetch it now, or import a `user.csv` you downloaded yourself.
+
+6. The replay button on the top bar opens your recordings. **What you hear and what you send is saved by default** in `Shackline-recordings` in your user folder, the newest 50; **Settings > Recordings** changes the number or turns saving off. Replaying never transmits.
 
 The password is saved only if you ask, in Windows Credential Manager. Other settings are in `%APPDATA%\Shackline\settings.json`. Use your ID on one program or radio at a time.
 
