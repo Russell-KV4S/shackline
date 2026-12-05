@@ -9,6 +9,7 @@ import 'session.dart';
 import 'settings.dart';
 import 'stations.dart';
 import 'theme.dart';
+import 'updates.dart';
 
 /// The screen used while connected.
 class RadioPage extends StatefulWidget {
@@ -181,6 +182,7 @@ class _RadioPageState extends State<RadioPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          if (session.updates.newer != null) Padding(padding: const EdgeInsets.fromLTRB(12, 10, 12, 0), child: UpdateNotice(session)),
                           _Banner(session),
                           Expanded(child: _record()),
                           _talkBar(width >= _menuDocks ? 24 : 12),

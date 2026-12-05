@@ -17,6 +17,11 @@ To start
      Leave ESSID empty unless you want to try it: if the login is refused, clear it.
      Test on the parrot before talking elsewhere.
 
+Updates
+  Shackline looks on GitHub for a newer release when it starts, and says if there
+  is one. It is only installed when you press Update, and only if it carries the
+  author's signature. Settings can turn the looking off.
+
 What you hear and what you send is recorded in Shackline-recordings in your user
 folder (the newest 50). Settings can change that or turn it off.
 

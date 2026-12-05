@@ -6,6 +6,7 @@ import 'recordings.dart';
 import 'session.dart';
 import 'settings.dart';
 import 'theme.dart';
+import 'updates.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage(this.session, {super.key});
@@ -76,6 +77,7 @@ class _LoginPageState extends State<LoginPage> {
                       Text('Shackline is independent and not affiliated with them.', style: TextStyle(color: Palette.soft, fontSize: 12)),
                     ],
                   ),
+                  if (session.updates.newer != null) UpdateNotice(session),
                   if (!session.voice.ready) _voice(session),
                   if (session.error != null)
                     Container(

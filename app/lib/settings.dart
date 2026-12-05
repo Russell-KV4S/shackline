@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'recordings.dart';
 import 'session.dart';
 import 'theme.dart';
+import 'updates.dart';
 
 void openSettings(BuildContext context, Session session) {
   // Nothing stays on the air behind another screen.
@@ -96,6 +97,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   _section('Talk button', _talkButton()),
                   _section('Recordings', _recordings()),
                   _section('Callsigns', _callsigns()),
+                  _section('Updates', _updates()),
                   _section('About', const [
                     Text('Shackline is an independent program that works with FreeSTAR TetraX. It is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack.'),
                     Text('Names and callsigns come from the RadioID.net list of registered users.'),
@@ -277,6 +279,33 @@ class _SettingsPageState extends State<SettingsPage> {
       Align(
         alignment: Alignment.centerLeft,
         child: OutlinedButton(onPressed: busy ? null : () => session.importList(_file.text), child: const Text('Import file')),
+      ),
+    ];
+  }
+
+  List<Widget> _updates() {
+    final u = session.updates;
+    final standing = switch (u.busy) {
+      'checking' => 'Looking for a newer release…',
+      _ when u.checked && u.newer == null => 'This is the latest release.',
+      _ => null,
+    };
+    return [
+      _fact('Version', u.version),
+      if (standing != null) Text(standing),
+      if (u.newer != null) UpdateOffer(session),
+      if (u.newer == null && u.problem != null) Text('Last attempt failed: ${u.problem}', style: const TextStyle(color: Palette.red)),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(onPressed: u.busy == null ? session.checkForUpdate : null, child: const Text('Check now')),
+      ),
+      SwitchListTile(
+        key: const Key('update-auto'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Look for updates by itself', style: TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: const Text('Asks GitHub when Shackline starts and once a day. Nothing is installed until you press Update.', style: TextStyle(color: Palette.soft, fontSize: 12)),
+        value: u.auto,
+        onChanged: session.setUpdateAuto,
       ),
     ];
   }

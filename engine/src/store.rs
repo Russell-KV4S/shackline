@@ -41,6 +41,8 @@ pub struct Settings {
     pub messages: bool,
     /// The callsign list is only fetched when the user asks.
     pub manual_list: bool,
+    /// New releases are only looked for when the user asks.
+    pub manual_update: bool,
 }
 
 impl Settings {

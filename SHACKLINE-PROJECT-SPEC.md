@@ -20,9 +20,10 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
 | Voice set-up on the user's computer (section 8) | yes | yes; on 4 December the owner's use of the button built it, downloading from both sites | not applicable |
+| Updating itself from GitHub releases (section 8a) | yes, from 0.1.1 | yes, against a stand-in site on this computer | not applicable; **not tried on another computer** |
 | Release zip without the codec (section 8) | yes; 0.1.0 published 4 December | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | yes: the owner reports it tested, 4 December; no output captured |
-| Optional ESSID suffix at login (section 3) | yes, since 5 December; not in release 0.1.0 | yes, against the stand-in server | **no** |
+| Optional ESSID suffix at login (section 3) | yes, from release 0.1.1 (5 December) | yes, against the stand-in server | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -41,7 +42,8 @@ Platforms: Windows x64 only so far.
 | `engine` (`shackline-engine`) | `audio` playback and microphone, `record` WAV files, `library` the app's recordings, `replay` playing them, `station` ties calls to them and acts on commands, `engine` runs a connection on its own thread, `store` settings and password, `ffi` the C interface |
 | `cli` (`shackline`) | Command line program |
 | `app` | Flutter interface (section 11); `tools/build-app.ps1` builds it outside the project |
-| `tools/package-release.ps1` | Makes the release zip (section 8) |
+| `updater` (`shackline-updater`) | Checks a release's signature and swaps the files (section 8a); `shackline_update` finishes an update, `shackline_sign` signs releases |
+| `tools/package-release.ps1` | Makes and signs the release zip (section 8) |
 | `tests` | Stand-in server (`mock_server.py`) and the tests that use it |
 | `codec-test` | Stage 0 codec experiments and audio samples |
 
@@ -197,9 +199,20 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 - Reference state is global: one encoder and one decoder per program, and their calls take turns under one lock.
 - Until the codec is there the app will not connect, and says why.
 - `SHACKLINE_CODEC_DOWNLOADS` names a folder holding the two archives, to set up without the network (still checked).
-- Release: `tools/package-release.ps1` builds in `.shackline\release-build` and writes `.shackline\release\Shackline-<version>-windows-x64.zip`: the app, the engine, Flutter, the Visual C++ runtime, licences and a read-me. It refuses to include codec or source files, and builds with the builder's folder names mapped away. It publishes nothing. The program is not signed.
+- Release: `tools/package-release.ps1` builds in `.shackline\release-build` and writes `.shackline\release\Shackline-<version>-windows-x64.zip`: the app, the engine, Flutter, the Visual C++ runtime, licences and a read-me. It refuses to include codec or source files, and builds with the builder's folder names mapped away. It publishes nothing. Windows sees the program as unsigned (no code-signing certificate); the zip carries Shackline's own signature (section 8a).
 - Not tried: another computer; antivirus software's view of a program that compiles code; user folder names outside the Windows code page; Linux and macOS (which would use the system's `cc`).
 - **Do not pass the built codec on** until ETSI has confirmed the terms. An enquiry was sent to ETSI on 4 December 2026.
+
+## 8a. Updating
+
+- Shackline asks `https://api.github.com/repos/Russell-KV4S/shackline/releases/latest` when it starts and once a day, unless **Settings > Updates** turns that off. The request carries only the program's name and version; GitHub sees the computer's address, as with any download.
+- A release counts if its tag is a later `vX.Y.Z` and it has `Shackline-X.Y.Z-windows-x64.zip` and `.zip.sig`.
+- The `.sig` is an Ed25519 signature of the version and the zip's SHA-256, checked against the public key in `updater/src/lib.rs`. An unsigned or altered download, or one signed for another version, is not used.
+- Nothing is downloaded until the user presses **Update**, and nothing restarts until **Restart to finish**, which is off while transmitting or in a call.
+- Unpacked into `.shackline\update` in the user folder. On restart `shackline_update.exe` waits for the program to end, renames the old files aside, copies in the new ones (putting the old back if any fails), and starts Shackline. Files the release does not have are left. A failure is reported at the next start.
+- A copy built from source has no `shackline_update.exe` beside it: it only says where the release is. So does 0.1.0, which has no updater at all: 0.1.1 must be fetched by hand once.
+- **The signing key** is on the owner's computer only, in `.shackline\signing\release.key` in the user folder; `tools/package-release.ps1` signs with it. If it is lost, copies already out cannot be updated and must be replaced by hand. If it leaks, whoever also controls the GitHub releases could push a program to users. Never commit, copy or print it.
+- Not tried: another computer; a folder the user may not write to (it is refused with a message before restarting); antivirus software's view of the swap.
 
 ## 9. Tests
 
@@ -212,9 +225,10 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
 | `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 88 checks of the app's C interface against the stand-in server |
+| `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 29 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 31 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
@@ -247,10 +261,11 @@ The voice test needs the reference programs and encoded speech made by `codec-te
 
 ### Engine interface
 
-The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
+The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice`, `tx_update` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
 
 - Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`).
 - `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
+- `tx_update`: `{"cmd": "status" | "check" | "auto" (on) | "download" | "restart"}` gives `version`, `busy` (`checking`, `downloading`), `problem`, `newer` (`version`, `page`), `checked`, `ready`, `installable`, `auto`. After `restart` succeeds the interface must end the program.
 - `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
 - `tx_start` takes `id`, `essid` (0 for none), `password`, `groups`, `talk` and `remember`; `tx_load` gives them back as saved.
 - `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once).

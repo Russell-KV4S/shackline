@@ -26,6 +26,7 @@ user.csv
 user.part
 
 # Local settings and secrets
+*.key
 settings.json
 .env
 *.log

@@ -10,6 +10,8 @@ Shackline is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack. I
 
 Get the Windows (64-bit) zip from [Releases](https://github.com/Russell-KV4S/shackline/releases). Unzip the whole folder, run `shackline_app.exe` and press **Set up voice** (see below). The program is not signed, so Windows may warn you: **More info**, then **Run anyway**. `READ-ME-FIRST.txt` in the zip says the rest.
 
+From 0.1.1, Shackline says when a newer release is out and installs it when you press **Update**, after checking the author's signature. **Settings > Updates** can turn the looking off. If you have 0.1.0, download the new zip by hand once.
+
 ## State
 
 | Feature | State |
@@ -20,7 +22,8 @@ Get the Windows (64-bit) zip from [Releases](https://github.com/Russell-KV4S/sha
 | Text messages to a station | Used on TetraX |
 | Text messages to a talkgroup | Built; **not yet tried on TetraX** |
 | Callsigns and names for DMR IDs (RadioID.net list) | In use |
-| Optional ESSID (two-digit suffix) at login | Built, not yet in a release; **not yet tried on TetraX** |
+| Optional ESSID (two-digit suffix) at login | Built; **not yet tried on TetraX** |
+| Updates from GitHub releases | Built; tried on one computer |
 | Echo cancellation | None: wear a headset in full duplex |
 | Android, Linux, macOS, iOS | Not started |
 
@@ -84,6 +87,7 @@ The other tests run against a stand-in server in `tests` and need reference file
 |---|---|
 | `core` | Protocol, login, connection, text messages and call handling |
 | `codec` | Fetches, builds and loads ETSI's codec on the user's computer |
+| `updater` | Checks and installs new releases; signs them |
 | `engine` | Audio, recordings, settings; the app's C interface |
 | `cli` | The command line program |
 | `app` | The Flutter app |

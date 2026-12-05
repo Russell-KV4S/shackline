@@ -1,9 +1,14 @@
 # Makes the Windows download: a zip of the built app, without ETSI's codec (each
 # user's computer builds that; see SHACKLINE-CODEC-STUDY.md). It publishes nothing.
-param([string]$Version = "0.1.0")
+param([string]$KeyFile = (Join-Path $HOME '.shackline\signing\release.key'))
 $ErrorActionPreference = 'Stop'
 
 $project = Split-Path $PSScriptRoot -Parent
+# The version is the engine's, which is what the app compares releases with.
+$Version = [regex]::Match((Get-Content (Join-Path $project 'engine\Cargo.toml') -Raw), '(?m)^version = "([\d.]+)"').Groups[1].Value
+if (-not $Version) { throw 'the version was not found in engine\Cargo.toml' }
+# Without the signature, copies already out will not take the update.
+if (-not (Test-Path $KeyFile)) { throw "the signing key is not at $KeyFile" }
 # Built apart from the everyday build, so that an open Shackline is not in the way.
 $work = Join-Path $HOME '.shackline\release-build'
 $program = Join-Path $work 'build\windows\x64\runner\Release'
@@ -16,12 +21,21 @@ $zip = "$stage.zip"
 # (This form of the flags allows spaces in the folder names.)
 $before = $env:CARGO_ENCODED_RUSTFLAGS
 $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$project=shackline", "--remap-path-prefix=$HOME=home" -join [char]0x1f
-try { & (Join-Path $PSScriptRoot 'build-app.ps1') -Work $work } finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
+try {
+    & (Join-Path $PSScriptRoot 'build-app.ps1') -Work $work
+    Push-Location $project
+    try {
+        cargo build --release -p shackline-updater
+        if ($LASTEXITCODE -ne 0) { throw 'building the updater failed' }
+        $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+    } finally { Pop-Location }
+} finally { $env:CARGO_ENCODED_RUSTFLAGS = $before }
 
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item (Join-Path $program 'shackline_app.exe'), (Join-Path $program 'shackline_engine.dll'), (Join-Path $program 'flutter_windows.dll') $stage
 Copy-Item (Join-Path $program 'data') $stage -Recurse
+Copy-Item (Join-Path $target 'release\shackline_update.exe') $stage
 
 # The Visual C++ runtime, which a computer without developer tools may lack.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
@@ -51,5 +65,9 @@ if ($wrong) { throw "these must not be in a release: $($wrong.FullName -join ', 
 
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $stage -DestinationPath $zip
+$sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+& (Join-Path $target 'release\shackline_sign.exe') sign $KeyFile $Version $sha "$zip.sig"
+if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
 "Release: $zip"
-"SHA-256: $((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())"
+"Signature: $zip.sig"
+"SHA-256: $sha"

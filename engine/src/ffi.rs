@@ -14,7 +14,7 @@ use shackline_core::text::Note;
 use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
 use crate::library::{Clip, Library};
-use crate::{directory, library, record, replay, store, voice};
+use crate::{directory, library, record, replay, store, update, voice};
 use shackline_codec::Step;
 
 const SERVER: &str = "https://tetra.freestar.network";
@@ -379,6 +379,49 @@ fn speech(request: &str) -> Result<Value, String> {
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Updates {
+    Status,
+    /// Look for a newer release now.
+    Check,
+    /// Whether to look by itself.
+    Auto { on: bool },
+    /// Fetch the newer release found.
+    Download,
+    /// Install it once the program has ended; the interface then ends it.
+    Restart,
+}
+
+fn updates(request: &str) -> Result<Value, String> {
+    let request: Updates = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    match request {
+        Updates::Status => {}
+        Updates::Check => update::check(),
+        Updates::Auto { on } => {
+            let mut settings = store::load();
+            settings.manual_update = !on;
+            store::save(&settings).map_err(|e| e.to_string())?;
+        }
+        Updates::Download => update::download()?,
+        Updates::Restart => update::restart()?,
+    }
+    let s = update::status();
+    Ok(json!({
+        "version": s.version,
+        "busy": s.busy.map(|w| match w {
+            update::Work::Checking => "checking",
+            update::Work::Downloading => "downloading",
+        }),
+        "problem": s.problem,
+        "newer": s.newer.map(|r| json!({ "version": r.version, "page": r.page })),
+        "checked": s.checked,
+        "ready": s.ready,
+        "installable": s.installable,
+        "auto": !store::load().manual_update,
+    }))
+}
+
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Idle => "idle",
@@ -495,6 +538,17 @@ pub unsafe extern "C" fn tx_voice(request: *const c_char) -> *mut c_char {
     // SAFETY: passed on from the caller.
     let request = unsafe { read(request) };
     reply(move || speech(request?))
+}
+
+/// Newer releases of Shackline: looking for them and fetching them.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_update(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || updates(request?))
 }
 
 /// The state of the connection, and new messages.

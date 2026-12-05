@@ -21,6 +21,7 @@ abstract class Backend {
   Json directory(Json request);
   Json recordings(Json request);
   Json voice(Json request);
+  Json update(Json request);
 }
 
 typedef _Plain = Pointer<Utf8> Function();
@@ -42,10 +43,11 @@ class NativeBackend implements Backend {
         _directory = library.lookupFunction<_Asking, _Asking>('tx_directory'),
         _recordings = library.lookupFunction<_Asking, _Asking>('tx_recordings'),
         _voice = library.lookupFunction<_Asking, _Asking>('tx_voice'),
+        _update = library.lookupFunction<_Asking, _Asking>('tx_update'),
         _release = library.lookupFunction<_FreeNative, _Free>('tx_free');
 
   final _Plain _load, _poll, _stop, _forget;
-  final _Asking _start, _command, _prefer, _directory, _recordings, _voice;
+  final _Asking _start, _command, _prefer, _directory, _recordings, _voice, _update;
   final _Free _release;
 
   static String _name() {
@@ -91,4 +93,6 @@ class NativeBackend implements Backend {
   Json recordings(Json request) => _ask(_recordings, request);
   @override
   Json voice(Json request) => _ask(_voice, request);
+  @override
+  Json update(Json request) => _ask(_update, request);
 }

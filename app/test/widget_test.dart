@@ -62,6 +62,19 @@ class FakeBackend implements Backend {
     return speech;
   }
 
+  /// Releases: none newer unless a test says so.
+  Json release = {'version': '1.0.0', 'busy': null, 'problem': null, 'newer': null, 'checked': true, 'ready': false, 'installable': true, 'auto': false};
+  final updating = <String>[];
+
+  @override
+  Json update(Json request) {
+    final cmd = request['cmd'] as String;
+    if (cmd != 'status') updating.add(cmd);
+    if (cmd == 'download') release = {...release, 'busy': 'downloading'};
+    if (cmd == 'auto') release = {...release, 'auto': request['on']};
+    return release;
+  }
+
   /// Recordings, and what was asked of them.
   List<Json> clips = [];
   Json? playing;
@@ -197,6 +210,42 @@ void main() {
     session.setGroups([91, 92]);
     expect(backend.started.last['essid'], 12);
     session.shutDown();
+  });
+
+  testWidgets('offers a newer release, and restarts only when asked and idle', (tester) async {
+    final backend = FakeBackend()..release = {'version': '1.0.0', 'busy': null, 'problem': null, 'newer': {'version': '1.0.1', 'page': 'there'}, 'checked': true, 'ready': false, 'installable': true, 'auto': false};
+    var ended = 0;
+    final session = Session(backend, quit: () => ended++);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    expect(find.textContaining('Shackline 1.0.1 is out'), findsOneWidget);
+    expect(backend.updating, isEmpty);
+    await tester.tap(find.text('Update'));
+    await tester.pump();
+    expect(find.textContaining('Downloading'), findsOneWidget);
+    backend.release = {...backend.release, 'busy': null, 'ready': true};
+    await tester.pump(const Duration(seconds: 1));
+    expect(ended, 0);
+    // Connected and on the air: the restart waits.
+    session.connect(id: 1234567, password: 'throwaway', groups: [91], remember: false);
+    backend.transmitting = true;
+    await tester.pump(tick);
+    expect(find.textContaining('when you have finished'), findsOneWidget);
+    await tester.tap(find.text('Restart to finish'));
+    expect(backend.updating, ['download']);
+    backend.transmitting = false;
+    await tester.pump(tick);
+    await tester.tap(find.text('Restart to finish'));
+    expect(backend.updating, ['download', 'restart']);
+    expect(backend.commands, ['stop']);
+    expect(ended, 1);
+  });
+
+  testWidgets('a copy that cannot replace itself says where to go', (tester) async {
+    final backend = FakeBackend()..release = {'version': '1.0.0', 'busy': null, 'problem': null, 'newer': {'version': '1.0.1', 'page': 'the-page'}, 'checked': true, 'ready': false, 'installable': false, 'auto': false};
+    final session = Session(backend);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    expect(find.textContaining('the-page'), findsOneWidget);
+    expect(find.text('Update'), findsNothing);
   });
 
   testWidgets('the talk button is held to talk', (tester) async {

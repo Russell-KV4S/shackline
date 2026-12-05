@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io' show exit;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -96,7 +97,6 @@ class Person {
   final String place;
 }
 
-/// How the callsign list stands.
 /// Whether the voice codec is on this computer, and how setting it up is going.
 class Voice {
   const Voice({this.ready = false, this.busy, this.problem});
@@ -109,6 +109,7 @@ class Voice {
   final String? problem;
 }
 
+/// How the callsign list stands.
 class Listing {
   const Listing({this.count = 0, this.updated, this.busy, this.problem, this.auto = true});
 
@@ -180,8 +181,53 @@ class Replaying {
   final double of;
 }
 
+/// How things stand with newer releases of Shackline.
+class Updates {
+  const Updates({this.version = '', this.newer, this.page = '', this.busy, this.problem, this.checked = false, this.ready = false, this.installable = false, this.auto = false});
+
+  factory Updates.from(Json j) {
+    final newer = j['newer'] as Json?;
+    return Updates(
+      version: j['version'] as String? ?? '',
+      newer: newer?['version'] as String?,
+      page: newer?['page'] as String? ?? '',
+      busy: j['busy'] as String?,
+      problem: j['problem'] as String?,
+      checked: j['checked'] == true,
+      ready: j['ready'] == true,
+      installable: j['installable'] == true,
+      auto: j['auto'] == true,
+    );
+  }
+
+  /// The version running.
+  final String version;
+
+  /// A later version that is out, and its page.
+  final String? newer;
+  final String page;
+
+  /// `checking` or `downloading`.
+  final String? busy;
+  final String? problem;
+
+  /// Whether the list of releases has been seen since the program started.
+  final bool checked;
+
+  /// Fetched, and waiting for a restart.
+  final bool ready;
+
+  /// A copy built from source cannot replace itself.
+  final bool installable;
+
+  /// Looks by itself.
+  final bool auto;
+
+  Updates failed(String why) => Updates(version: version, newer: newer, page: page, problem: why, checked: checked, ready: ready, installable: installable, auto: auto);
+}
+
 class Session extends ChangeNotifier {
-  Session(this.backend, {this.clock = DateTime.now}) {
+  Session(this.backend, {this.clock = DateTime.now, this.quit = _end}) {
     try {
       final saved = backend.load();
       id = saved['id'] as int? ?? 0;
@@ -200,11 +246,18 @@ class Session extends ChangeNotifier {
     _askVoice({'cmd': 'status'});
     _askList({'cmd': 'status'});
     refreshRecordings();
+    _askUpdate({'cmd': 'status'});
   }
+
+  static void _end() => exit(0);
+
+  /// Ends the program, for an update to be installed.
+  final void Function() quit;
 
   static const _every = Duration(milliseconds: 100);
   static const _listEvery = Duration(milliseconds: 500);
   static const _voiceEvery = Duration(milliseconds: 300);
+  static const _updateEvery = Duration(milliseconds: 500);
   static const _replayEvery = Duration(milliseconds: 100);
   static const _ringEvery = Duration(seconds: 3);
   static const _logLength = 500;
@@ -254,6 +307,10 @@ class Session extends ChangeNotifier {
 
   Voice voice = const Voice();
   Timer? _voiceTimer;
+
+  Updates updates = const Updates();
+  Timer? _updateTimer;
+  Timer? _dailyTimer;
   int _revision = 0;
   final Map<int, Person?> _people = {};
   Timer? _listTimer;
@@ -503,6 +560,56 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Looks for a newer release now.
+  void checkForUpdate() => _askUpdate({'cmd': 'check'});
+
+  void setUpdateAuto(bool on) => _askUpdate({'cmd': 'auto', 'on': on});
+
+  void downloadUpdate() => _askUpdate({'cmd': 'download'});
+
+  /// On the air, or in a call: not a time to restart.
+  bool get engaged => transmitting || held || call.phase != Phase.idle;
+
+  /// Starts the installer, closes the connection properly and ends the program.
+  void restartToUpdate() {
+    if (engaged || !_askUpdate({'cmd': 'restart'})) return;
+    shutDown();
+    quit();
+  }
+
+  /// Asks about releases, and keeps asking while one is being looked for or
+  /// fetched. Trouble here is shown with the update, not as the connection's.
+  bool _askUpdate(Json request) {
+    Json reply;
+    try {
+      reply = backend.update(request);
+    } catch (e) {
+      reply = {'error': '$e'};
+    }
+    final refused = reply['error'] as String?;
+    if (refused != null) {
+      log.add(refused);
+      updates = updates.failed(refused);
+    } else {
+      updates = Updates.from(reply);
+    }
+    if (updates.busy != null) {
+      _updateTimer ??= Timer.periodic(_updateEvery, (_) => _askUpdate({'cmd': 'status'}));
+    } else {
+      _updateTimer?.cancel();
+      _updateTimer = null;
+    }
+    // A program left running still hears of new releases.
+    if (updates.auto) {
+      _dailyTimer ??= Timer.periodic(const Duration(days: 1), (_) => checkForUpdate());
+    } else {
+      _dailyTimer?.cancel();
+      _dailyTimer = null;
+    }
+    notifyListeners();
+    return refused == null;
+  }
+
   /// Fetches ETSI's codec and a compiler, and builds the codec on this computer.
   void setUpVoice() => _askVoice({'cmd': 'setup'});
 
@@ -651,6 +758,10 @@ class Session extends ChangeNotifier {
     _listTimer = null;
     _voiceTimer?.cancel();
     _voiceTimer = null;
+    _updateTimer?.cancel();
+    _updateTimer = null;
+    _dailyTimer?.cancel();
+    _dailyTimer = null;
     _timer?.cancel();
     _timer = null;
     _ring?.cancel();
