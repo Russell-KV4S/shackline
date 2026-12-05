@@ -13,19 +13,21 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Clean stop (time limit and Ctrl+C) | yes | time limit | yes, both |
 | Joining a talkgroup and receiving calls | yes | yes | yes: group 91, 4 December |
 | Reconnect after a lost or silent link | yes | yes | **no** |
-| Text messages: receive, show and acknowledge | yes | yes | **no** (none received) |
-| Text messages: send, delivery state (section 7a) | yes | yes, against the stand-in server | **no** |
+| Text messages to a person: receive, show and acknowledge | yes | yes | yes: the owner reports it tested, 4 December; no output captured |
+| Text messages to a person: send (section 7a) | yes | yes, against the stand-in server | yes: the owner reports it tested, 4 December; no output captured. Delivery state not mentioned |
+| Text messages to a talkgroup | yes | yes, against the stand-in server | **no** |
+| Callsigns from the RadioID list (section 7b) | yes | yes, with made-up lists | yes: the owner reports it tested, 4 December; no output captured. Whether the app fetched the list or it was imported was not said |
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
 | Voice set-up on the user's computer (section 8) | yes | yes; on 4 December the owner's use of the button built it, downloading from both sites | not applicable |
 | Release zip without the codec (section 8) | yes; 0.1.0 published 4 December | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
-| Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | **no** |
+| Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | yes: the owner reports it tested, 4 December; no output captured |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
 | Individual calls, full duplex | yes, headset only: no echo cancellation | yes, against the stand-in server | yes: user reports audio both ways on 4 December |
 
-| Windows app (Flutter) | yes | yes: engine interface and screens tested; the built app starts and shows its login screen | yes on 4 December: the user reports it connected, the parrot sounded good, and a talkgroup QSO sounded good. Individual calls from the app not yet reported |
+| Windows app (Flutter) | yes | yes: engine interface and screens tested; the built app starts and shows its login screen | yes on 4 December: the user reports it connected, the parrot sounded good, and a talkgroup QSO sounded good. Later that day the owner reported individual calls from the app tested too (type and direction not said) |
 
 Platforms: Windows x64 only so far.
 
@@ -151,11 +153,11 @@ What we send to take and give up the turn follows brew-server's parrot; TetraX a
 - To a talkgroup the destination is the group number and no report is asked for. FreeSTAR's [TetraX page](https://freestar.network/tetra) (read 4 December 2026) says short data can be sent to the stations affiliated to a group, and brew-server's `router.rs` does that. Not yet seen.
 - A report from the other station is `82 10 <status> <reference>`: status below `20` is shown as delivered. A `f2 02` with status 0 under our call id is also taken as delivered.
 - A text sent to our own ID that asks for a report gets one back automatically. Our own talkgroup texts sent back to us are ignored.
-- Sources: the Brew specification, `brew-server` and TetraTerminal's code, read on 4 December 2026. **Nothing here has been seen against TetraX.**
+- Sources: the Brew specification, `brew-server` and TetraTerminal's code, read on 4 December 2026. The owner reports texts to a person tested on TetraX that day; texts to a talkgroup have not been tried, and no octets were captured.
 
 ## 7b. Callsign list (RadioID)
 
-Turns DMR IDs into callsigns and names. **Not yet seen working against RadioID itself**: tested only with made-up lists from a stand-in web server and files.
+Turns DMR IDs into callsigns and names. Automated tests use made-up lists from a stand-in web server and files; on 4 December the owner reported callsigns from the RadioID list tested in the app.
 
 - Source: `https://radioid.net/static/user.csv`, one request, `User-Agent: Shackline/<version>`. The whole list is fetched and looked up locally, so no ID that is heard leaves the computer.
 - Found in other software (4 December 2026): TetraTerminal fetches the same address, in the background, when its copy is over 7 days old; a community tool (lazywalker/radioid) uses `database.radioid.net/static/user.csv`; Pi-Star fetches its own mirror. RadioID's pages put a browser check in front of automated readers, and no terms for programs fetching the list were found.
@@ -167,7 +169,7 @@ Turns DMR IDs into callsigns and names. **Not yet seen working against RadioID i
 
 ## 7c. Recordings in the app
 
-Modelled on the replay in the owner's NodeX app. **Not yet tried on TetraX.**
+Modelled on the replay in the owner's NodeX app. The owner reports it tested on 4 December.
 
 - What is received and what we send are saved as 16-bit mono 8 kHz WAV files in `Shackline-recordings` in the user folder, listed in `index.json` there. **Saving is on unless turned off** (Settings > Recordings). The earlier "Save calls" choice is ignored.
 - Names: `YYYYMMDD-HHMMSS-g<group>-<source>.wav`, `...-private-<source>.wav`, `...-sent-g<group>.wav`, `...-sent-private-<ID>.wav`.

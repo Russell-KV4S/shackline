@@ -15,10 +15,11 @@ Get the Windows (64-bit) zip from [Releases](https://github.com/Russell-KV4S/sha
 | Feature | State |
 |---|---|
 | Talkgroups, push-to-talk, parrot | Used on TetraX |
-| Recordings: replay what you heard and sent | Built; **not yet tried on TetraX** |
-| Individual calls, half and full duplex | Used on TetraX from the command line; not yet from the app |
-| Text messages | Receiving and sending built; **not yet seen on TetraX** |
-| Callsigns and names for DMR IDs (RadioID.net list) | Built; **not yet tried against RadioID itself** |
+| Recordings: replay what you heard and sent | Used on TetraX |
+| Individual calls, half and full duplex | Used on TetraX |
+| Text messages to a station | Used on TetraX |
+| Text messages to a talkgroup | Built; **not yet tried on TetraX** |
+| Callsigns and names for DMR IDs (RadioID.net list) | In use |
 | Echo cancellation | None: wear a headset in full duplex |
 | Android, Linux, macOS, iOS | Not started |
 
