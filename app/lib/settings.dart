@@ -93,6 +93,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 spacing: 20,
                 children: [
                   const Text('Settings', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                  _section('Support Shackline', _support()),
                   _section('Login', _login()),
                   _section('Talk button', _talkButton()),
                   _section('Appearance', _appearance()),
@@ -136,6 +137,41 @@ class _SettingsPageState extends State<SettingsPage> {
           Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w600))),
         ],
       );
+
+  /// Why the support page could not be opened.
+  String? _supportProblem;
+
+  Future<void> _openSupport() async {
+    String? problem;
+    try {
+      await session.browse(Session.supportPage);
+    } catch (e) {
+      problem = 'Could not open your browser: $e';
+    }
+    if (mounted) setState(() => _supportProblem = problem);
+  }
+
+  List<Widget> _support() => [
+        const Text('Shackline is free and open source. If you find it useful, you can buy me a coffee to help with its development. It is entirely optional and changes nothing in the app.'),
+        Center(
+          child: Semantics(
+            button: true,
+            label: 'Buy me a coffee',
+            child: Tooltip(
+              message: 'Opens your browser',
+              excludeFromSemantics: true,
+              child: InkWell(
+                key: const Key('coffee'),
+                borderRadius: BorderRadius.circular(10),
+                onTap: _openSupport,
+                child: Image.asset('assets/buy-me-a-coffee.png', width: 218, height: 61, filterQuality: FilterQuality.medium, excludeFromSemantics: true),
+              ),
+            ),
+          ),
+        ),
+        SelectableText(Session.supportPage, textAlign: TextAlign.center, style: TextStyle(color: context.colours.soft, fontSize: 12)),
+        if (_supportProblem != null) Text(_supportProblem!, style: TextStyle(color: context.colours.red)),
+      ];
 
   List<Widget> _login() {
     final known = session.id != 0;

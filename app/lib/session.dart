@@ -2,7 +2,7 @@
 library;
 
 import 'dart:async';
-import 'dart:io' show exit;
+import 'dart:io' show Platform, Process, ProcessStartMode, exit;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -272,7 +272,7 @@ class CastStatus {
 }
 
 class Session extends ChangeNotifier {
-  Session(this.backend, {this.clock = DateTime.now, this.quit = _end}) {
+  Session(this.backend, {this.clock = DateTime.now, this.quit = _end, this.browse = _openPage}) {
     try {
       final saved = backend.load();
       id = saved['id'] as int? ?? 0;
@@ -303,6 +303,19 @@ class Session extends ChangeNotifier {
 
   /// Ends the program, for an update to be installed.
   final void Function() quit;
+
+  /// Opens a web page in the computer's own browser.
+  final Future<void> Function(String url) browse;
+
+  static Future<void> _openPage(String url) async {
+    final (program, arguments) = Platform.isWindows
+        ? ('rundll32', ['url.dll,FileProtocolHandler', url])
+        : (Platform.isMacOS ? 'open' : 'xdg-open', [url]);
+    await Process.start(program, arguments, mode: ProcessStartMode.detached);
+  }
+
+  /// Where a tip for the author can be left.
+  static const supportPage = 'https://buymeacoffee.com/RussellThomas';
 
   static const _every = Duration(milliseconds: 100);
   static const _listEvery = Duration(milliseconds: 500);

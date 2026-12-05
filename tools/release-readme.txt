@@ -44,4 +44,5 @@ Source code and licence
   Shackline is free software under the GNU General Public License, version 3
   (LICENSE.txt). Source: https://github.com/Russell-KV4S/shackline
   Other libraries: THIRD-PARTY-LICENSES.txt.
-  ETSI's codec is not part of Shackline and is not covered by its licence.
+  ETSI's codec is not part of Shackline and is not covered by its licence, and
+  nor is the Buy Me a Coffee button image shown in Settings, which is theirs.

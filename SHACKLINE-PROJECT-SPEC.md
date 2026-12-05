@@ -250,7 +250,7 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 43 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 44 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
@@ -302,7 +302,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - Left menu (hideable; remembered): talkgroups, add, call a station; at its foot **Settings** and **Disconnect**. Below 820 pixels wide it opens over the screen. Leaving a talkgroup asks first, because it restarts the connection.
 - Middle: a banner for who is speaking or the state of a call, "Last heard" with the engine's log behind a second tab, and the talk bar (dark when ready, red only on air). Clicking a station puts its ID in the call box; the speech-bubble button on a row starts a message to it.
 - Right: message panel (hideable; remembered). Send to a station or talkgroup, reply, delivery state. It shares the width when the middle keeps at least 460 pixels, otherwise it covers the screen. Messages are kept only while the program runs.
-- Settings screen: **Login** (ID, network, talkgroups, password, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Recordings** (save on or off, how many to keep, space used, folder, open), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
+- Settings screen: **Support Shackline** (first: a short description and Buy Me a Coffee's own button, which opens the author's page in the computer's browser; the image is theirs, not under the GPL), **Login** (ID, network, talkgroups, password, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Recordings** (save on or off, how many to keep, space used, folder, open), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
 - On startup the app connects by itself when the ID is saved and the password is remembered; otherwise, or if the login is refused, it shows the login screen. Connecting transmits nothing.
 
 - Where the list knows an ID, the callsign is shown in its place (receiving banner, call titles, last heard, messages, talk button), with name and ID beneath. Stations can be called or written to by callsign; where a callsign has several IDs the user picks one. With no callsign typed, the user's own is taken from the list.

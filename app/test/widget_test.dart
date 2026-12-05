@@ -397,6 +397,8 @@ void main() {
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Hold to talk: on'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('hold')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('hold')));
     await tester.pumpAndSettle();
     expect(find.text('Hold to talk: off'), findsOneWidget);
@@ -456,6 +458,29 @@ void main() {
     backend.saved = {...backend.saved, 'no_scan': true};
     expect(Session(backend).scan, isFalse);
     expect(Session(FakeBackend()).scan, isTrue);
+  });
+
+  testWidgets('the coffee button is at the top of the settings and opens the page', (tester) async {
+    final opened = <String>[];
+    var broken = false;
+    final session = Session(FakeBackend(), browse: (url) async {
+      if (broken) throw 'no browser';
+      opened.add(url);
+    });
+    await tester.pumpWidget(ShacklineApp(session: session));
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle(tick);
+    expect(tester.getTopLeft(find.text('Support Shackline')).dy, lessThan(tester.getTopLeft(find.text('Login')).dy));
+    expect(find.textContaining('free and open source'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.tap(find.byKey(const Key('coffee')));
+    await tester.pump(tick);
+    expect(opened, ['https://buymeacoffee.com/RussellThomas']);
+    broken = true;
+    await tester.tap(find.byKey(const Key('coffee')));
+    await tester.pump(tick);
+    expect(find.textContaining('Could not open your browser'), findsOneWidget);
+    session.shutDown();
   });
 
   testWidgets('a saved time limit is shown in the settings', (tester) async {

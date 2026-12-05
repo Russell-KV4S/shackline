@@ -106,4 +106,4 @@ Documents: [specification](SHACKLINE-PROJECT-SPEC.md), [plan](SHACKLINE-PLAN.md)
 
 ## Licence
 
-Shackline's own code is under the [GNU General Public License, version 3](LICENSE). ETSI's codec is not part of it and is not covered by it.
+Shackline's own code is under the [GNU General Public License, version 3](LICENSE). ETSI's codec is not part of it and is not covered by it, and nor is the Buy Me a Coffee button image (`app/assets/buy-me-a-coffee.png`), which is theirs.
