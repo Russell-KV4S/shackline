@@ -17,8 +17,8 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Text messages: send, delivery state (section 7a) | yes | yes, against the stand-in server | **no** |
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
-| Voice set-up on the user's computer (section 8) | yes | yes, from local copies of the two archives; the app's own download **not tried** | not applicable |
-| Release zip without the codec (section 8) | yes, not published | starts on this PC; **not tried on another computer** | not applicable |
+| Voice set-up on the user's computer (section 8) | yes | yes; on 4 December the owner's use of the button built it, downloading from both sites | not applicable |
+| Release zip without the codec (section 8) | yes, not published | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
@@ -148,7 +148,7 @@ What we send to take and give up the turn follows brew-server's parrot; TetraX a
 
 - Sending: short transfer `f1 0b` (call id, source 18, destination 22, 32 zero octets: 58 octets), then `f2 01` with the same call id.
 - Data (SDS-TL): `82`, flags (`04` asks for a delivery report), message reference, coding (`01` Latin-1 where every character fits, else `1a` UCS-2), text. At most 160 characters, or 80 in UCS-2.
-- To a talkgroup the destination is the group number and no report is asked for. Whether TetraX passes talkgroup texts on is not known.
+- To a talkgroup the destination is the group number and no report is asked for. FreeSTAR's [TetraX page](https://freestar.network/tetra) (read 4 December 2026) says short data can be sent to the stations affiliated to a group, and brew-server's `router.rs` does that. Not yet seen.
 - A report from the other station is `82 10 <status> <reference>`: status below `20` is shown as delivered. A `f2 02` with status 0 under our call id is also taken as delivered.
 - A text sent to our own ID that asks for a report gets one back automatically. Our own talkgroup texts sent back to us are ignored.
 - Sources: the Brew specification, `brew-server` and TetraTerminal's code, read on 4 December 2026. **Nothing here has been seen against TetraX.**
@@ -191,7 +191,7 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 - Until the codec is there the app will not connect, and says why.
 - `SHACKLINE_CODEC_DOWNLOADS` names a folder holding the two archives, to set up without the network (still checked).
 - Release: `tools/package-release.ps1` builds in `.shackline\release-build` and writes `.shackline\release\Shackline-<version>-windows-x64.zip`: the app, the engine, Flutter, the Visual C++ runtime, licences and a read-me. It refuses to include codec or source files, and builds with the builder's folder names mapped away. It publishes nothing. The program is not signed.
-- Not tried: the download from ETSI and savannah by the program itself; another computer; antivirus software's view of a program that compiles code; user folder names outside the Windows code page; Linux and macOS (which would use the system's `cc`).
+- Not tried: another computer; antivirus software's view of a program that compiles code; user folder names outside the Windows code page; Linux and macOS (which would use the system's `cc`).
 - **Do not pass the built codec on** until ETSI has confirmed the terms. An enquiry was sent to ETSI on 4 December 2026.
 
 ## 9. Tests
