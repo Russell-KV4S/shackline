@@ -33,6 +33,8 @@ pub struct Settings {
     pub hide_menu: bool,
     /// The user keeps the message panel open.
     pub messages: bool,
+    /// The callsign list is only fetched when the user asks.
+    pub manual_list: bool,
 }
 
 pub fn home() -> Option<PathBuf> {
@@ -47,6 +49,11 @@ fn folder(name: &str) -> Option<PathBuf> {
         Some(data) => Some(PathBuf::from(data).join(name)),
         None => home().map(|h| h.join(".config").join(name)),
     }
+}
+
+/// A file kept beside the settings.
+pub fn data_file(name: &str) -> io::Result<PathBuf> {
+    folder("Shackline").map(|f| f.join(name)).ok_or_else(|| io::Error::other("no folder for data"))
 }
 
 fn file_in(name: &str) -> io::Result<PathBuf> {
@@ -74,7 +81,7 @@ pub fn save(settings: &Settings) -> io::Result<()> {
     fs::write(path, serde_json::to_vec_pretty(settings)?)
 }
 
-fn testing() -> bool {
+pub fn testing() -> bool {
     env::var_os(TEST_FOLDER).is_some()
 }
 

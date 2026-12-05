@@ -1,0 +1,92 @@
+/// How stations are named, and typing one in.
+library;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'session.dart';
+import 'theme.dart';
+
+/// Whose a callsign is: name and number, and with [place] where they are.
+String? identity(Person? p, {bool place = false}) =>
+    p == null ? null : [if (p.name.isNotEmpty) p.name, '${p.id}', if (place && p.place.isNotEmpty) p.place].join(' · ');
+
+/// A box for a station, by number or by callsign. Underneath it says whose the
+/// number is, or offers the stations the callsign might mean.
+class StationField extends StatelessWidget {
+  const StationField(this.session, this.controller, {super.key, required this.fieldKey, required this.label, this.onSubmitted});
+
+  final Session session;
+  final TextEditingController controller;
+  final Key fieldKey;
+  final String label;
+  final VoidCallback? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 4,
+      children: [
+        TextField(
+          key: fieldKey,
+          controller: controller,
+          style: mono.copyWith(fontSize: 16),
+          decoration: boxed(label),
+          textCapitalization: TextCapitalization.characters,
+          autocorrect: false,
+          enableSuggestions: false,
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')), LengthLimitingTextInputFormatter(12)],
+          onSubmitted: (_) => onSubmitted?.call(),
+          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+        ),
+        // The choices belong to the box: tapping one is not tapping outside it.
+        TextFieldTapRegion(child: ListenableBuilder(listenable: controller, builder: (context, _) => _meaning())),
+      ],
+    );
+  }
+
+  Widget _meaning() {
+    final text = controller.text.trim();
+    if (text.isEmpty) return const SizedBox.shrink();
+    const soft = TextStyle(fontSize: 12, color: Palette.soft);
+    if (RegExp(r'^[0-9]+$').hasMatch(text)) {
+      final person = session.who(int.parse(text));
+      return person == null ? const SizedBox.shrink() : Text('${person.call}  ${person.name}', maxLines: 1, overflow: TextOverflow.ellipsis, style: soft);
+    }
+    if (session.listing.count == 0) return const Text('Callsigns need the list: see Settings. Type the ID.', style: soft);
+    if (text.length < 3) return const Text('Type at least 3 characters.', style: soft);
+    final found = session.find(text);
+    if (found.isEmpty) return const Text('No such callsign in the list.', style: soft);
+    final chosen = session.resolve(text);
+    if (chosen != null && found.length == 1) {
+      return Text(identity(found.single)!, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (chosen == null) const Text('Choose one:', style: soft),
+        for (final p in found)
+          Material(
+            color: Palette.page,
+            shape: const Border(bottom: BorderSide(color: Palette.rule)),
+            child: InkWell(
+              onTap: () => controller.text = '${p.id}',
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${p.call}  ${p.id}', style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700)),
+                    if (p.name.isNotEmpty || p.place.isNotEmpty)
+                      Text([p.name, p.place].where((s) => s.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

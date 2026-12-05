@@ -29,6 +29,26 @@ class FakeBackend implements Backend {
     return {'ok': true, 'warning': null};
   }
 
+  /// The callsign list: made-up stations, and what was asked of it.
+  List<Json> listed = [];
+  final asked = <Json>[];
+  Json listing = {'busy': null, 'problem': null, 'auto': true};
+
+  @override
+  Json directory(Json request) {
+    asked.add(request);
+    if (request['cmd'] == 'lookup') {
+      final ids = request['ids'] as List;
+      return {'stations': listed.where((s) => ids.contains(s['id'])).toList()};
+    }
+    if (request['cmd'] == 'find') {
+      final text = (request['text'] as String).toUpperCase();
+      return {'stations': listed.where((s) => (s['call'] as String).startsWith(text)).toList()};
+    }
+    if (request['cmd'] == 'auto') listing = {...listing, 'auto': request['on']};
+    return {...listing, 'count': listed.length, 'revision': 1, 'updated': null};
+  }
+
   final sent = <Json>[];
   List<Json> notes = [];
 
@@ -77,8 +97,8 @@ class FakeBackend implements Backend {
 
 const tick = Duration(milliseconds: 150);
 
-Future<(FakeBackend, Session)> connected(WidgetTester tester) async {
-  final backend = FakeBackend();
+Future<(FakeBackend, Session)> connected(WidgetTester tester, {List<Json> listed = const []}) async {
+  final backend = FakeBackend()..listed = listed;
   final session = Session(backend);
   await tester.pumpWidget(ShacklineApp(session: session));
   await tester.enterText(find.byKey(const Key('id')), '1234567');
@@ -413,6 +433,82 @@ void main() {
     await tester.tap(find.byTooltip('Show messages'));
     await tester.pump(tick);
     expect(tester.takeException(), isNull);
+    session.shutDown();
+  });
+
+  const people = [
+    {'id': 1234567, 'call': 'N0CALL', 'name': 'Alex Example', 'place': 'Springfield'},
+    {'id': 2222222, 'call': 'M0ABC', 'name': 'Sam Sample', 'place': 'Town, England'},
+    {'id': 3333333, 'call': 'G0XYZ', 'name': 'Jo', 'place': ''},
+    {'id': 3333334, 'call': 'G0XYZ', 'name': 'Jo', 'place': ''},
+  ];
+
+  testWidgets('shows callsigns from the list for the IDs heard', (tester) async {
+    final (backend, session) = await connected(tester, listed: people);
+    // The user's own, found from the ID.
+    expect(find.textContaining('N0CALL   1234567'), findsOneWidget);
+    backend.heard = {'group': 91, 'source': 2222222, 'private': false};
+    await tester.pump(tick);
+    expect(find.text('M0ABC'), findsNWidgets(2));
+    expect(find.text('Sam Sample · 2222222 · Town, England'), findsOneWidget);
+    expect(find.text('Sam Sample · 2222222'), findsOneWidget);
+    expect(find.byTooltip('Message M0ABC'), findsOneWidget);
+    backend.heard = {'group': 91, 'source': 4444444, 'private': false};
+    await tester.pump(tick);
+    // Not listed: the number stands.
+    expect(find.text('4444444'), findsNWidgets(2));
+    backend.incoming();
+    await tester.pump(tick);
+    expect(find.text('Incoming call from M0ABC'), findsOneWidget);
+    session.shutDown();
+  });
+
+  testWidgets('calls a station by its callsign', (tester) async {
+    final (backend, session) = await connected(tester, listed: people);
+    await tester.enterText(find.byKey(const Key('number')), 'm0abc');
+    await tester.pump(tick);
+    expect(find.text('Sam Sample · 2222222'), findsOneWidget);
+    await tester.tap(find.text('Call'));
+    await tester.pump(tick);
+    expect(backend.sent.single, {'cmd': 'call', 'id': 2222222, 'duplex': false});
+    // One callsign with two IDs: the user says which.
+    backend.sent.clear();
+    await tester.enterText(find.byKey(const Key('number')), 'G0XYZ');
+    await tester.pump(tick);
+    await tester.tap(find.text('Call'));
+    await tester.pump(tick);
+    expect(backend.sent, isEmpty);
+    await tester.tap(find.text('G0XYZ  3333334'));
+    await tester.pump(tick);
+    await tester.tap(find.text('Call'));
+    await tester.pump(tick);
+    expect(backend.sent.single, {'cmd': 'call', 'id': 3333334, 'duplex': false});
+    session.shutDown();
+  });
+
+  testWidgets('looks after the callsign list from the settings', (tester) async {
+    final (backend, session) = await connected(tester);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('No list yet, so stations show as numbers.'), findsOneWidget);
+    backend.listing = {'busy': 'downloading', 'problem': null, 'auto': true};
+    await tester.ensureVisible(find.text('Update now'));
+    await tester.tap(find.text('Update now'));
+    await tester.pump(tick);
+    expect(backend.asked.map((a) => a['cmd']), contains('update'));
+    expect(find.text('Downloading the list. This can take a minute.'), findsOneWidget);
+    backend.listing = {'busy': null, 'problem': 'the site answered HTTP 403', 'auto': true};
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.text('Last attempt failed: the site answered HTTP 403'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('list-auto')));
+    await tester.tap(find.byKey(const Key('list-auto')));
+    await tester.pump(tick);
+    expect(backend.asked.last, {'cmd': 'auto', 'on': false});
+    await tester.enterText(find.byKey(const Key('list-file')), 'somewhere/user.csv');
+    await tester.ensureVisible(find.text('Import file'));
+    await tester.tap(find.text('Import file'));
+    await tester.pump(tick);
+    expect(backend.asked.last, {'cmd': 'import', 'path': 'somewhere/user.csv'});
     session.shutDown();
   });
 }

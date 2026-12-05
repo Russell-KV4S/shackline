@@ -6,6 +6,7 @@ import 'main.dart';
 import 'messages.dart';
 import 'session.dart';
 import 'settings.dart';
+import 'stations.dart';
 import 'theme.dart';
 
 /// The screen used while connected.
@@ -56,8 +57,8 @@ class _RadioPageState extends State<RadioPage> {
   }
 
   void _dial(bool duplex) {
-    final peer = int.tryParse(_number.text);
-    if (peer == null || peer < 1 || peer > 0xffffff) return;
+    final peer = session.resolve(_number.text);
+    if (peer == null) return;
     // Take the focus from the number, so that the space bar talks again.
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _menuOver = false);
@@ -134,7 +135,7 @@ class _RadioPageState extends State<RadioPage> {
       child: Scaffold(
         appBar: TopBar(
           id: session.id,
-          callsign: session.callsign,
+          callsign: session.shownCallsign,
           leading: IconButton(
             icon: const Icon(Icons.menu),
             color: Palette.page,
@@ -328,17 +329,14 @@ class _RadioPageState extends State<RadioPage> {
     );
   }
 
-  Widget _numberField() => TextField(
-        key: const Key('number'),
-        controller: _number,
-        style: mono.copyWith(fontSize: 16),
-        decoration: boxed('ID number'),
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
-        onSubmitted: (_) {
+  Widget _numberField() => StationField(
+        session,
+        _number,
+        fieldKey: const Key('number'),
+        label: 'ID or callsign',
+        onSubmitted: () {
           if (_free) _dial(false);
         },
-        onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
       );
 
   Widget _callButton() => FilledButton(
@@ -413,9 +411,10 @@ class _Banner extends StatelessWidget {
         Palette.blue,
         Palette.blueWash,
         'Receiving',
-        '${heard.source}',
+        session.label(heard.source),
         heard.private ? 'Individual call' : 'Talkgroup ${heard.group}',
         heard.private ? 'To you' : 'Group call',
+        who: identity(session.who(heard.source), place: true),
       );
     }
     return _frame(Palette.soft, Palette.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', 'Selected to transmit');
@@ -435,13 +434,22 @@ class _Banner extends StatelessWidget {
         child: child,
       );
 
-  Widget _frame(Color colour, Color wash, String state, String big, String right, String under) {
-    final number = int.tryParse(big) != null || big.startsWith('TG ');
-    final main = FittedBox(
+  /// [big] is set large in the station face unless it is a word. [who] says who a
+  /// callsign shown there belongs to.
+  Widget _frame(Color colour, Color wash, String state, String big, String right, String under, {String? who}) {
+    final number = who != null || int.tryParse(big) != null || big.startsWith('TG ');
+    final headline = FittedBox(
       fit: BoxFit.scaleDown,
       alignment: Alignment.centerLeft,
       child: Text(big, style: number ? mono.copyWith(fontSize: 52, fontWeight: FontWeight.w700) : const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
     );
+    final main = who == null
+        ? headline
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [headline, Text(who, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15))],
+          );
     Widget detail(CrossAxisAlignment side) => Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: side,
@@ -480,12 +488,14 @@ class _Banner extends StatelessWidget {
     final live = onAir && call.phase == Phase.connected;
     final colour = incoming ? Palette.amber : (live ? Palette.red : Palette.blue);
     final wash = incoming ? Palette.amberWash : (live ? Palette.redWash : Palette.blueWash);
+    final peer = session.label(call.peer);
+    final person = session.who(call.peer);
     final title = switch (call.phase) {
-      Phase.calling => 'Calling ${call.peer}',
-      Phase.ringing => '${call.peer} is ringing',
-      Phase.incoming => 'Incoming call from ${call.peer}',
-      Phase.answering => 'Answering ${call.peer}',
-      _ => 'In a call with ${call.peer}',
+      Phase.calling => 'Calling $peer',
+      Phase.ringing => '$peer is ringing',
+      Phase.incoming => 'Incoming call from $peer',
+      Phase.answering => 'Answering $peer',
+      _ => 'In a call with $peer',
     };
     final note = switch (call.phase) {
       Phase.incoming when call.duplex => 'Full duplex: answering opens your microphone for the whole call. Use a headset.',
@@ -510,6 +520,7 @@ class _Banner extends StatelessWidget {
               Expanded(child: Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
             ],
           ),
+          if (person != null) Text(identity(person, place: true)!, style: const TextStyle(fontWeight: FontWeight.w600)),
           if (note.isNotEmpty) Text(note),
           Row(
             spacing: 8,
@@ -548,7 +559,7 @@ class _History extends StatelessWidget {
   static Widget _cells(Widget time, Widget station, Widget to, Widget length, [Widget? write]) => Row(
         children: [
           SizedBox(width: 64, child: time),
-          Expanded(flex: 5, child: station),
+          Expanded(flex: 7, child: station),
           Expanded(flex: 4, child: to),
           SizedBox(width: 56, child: Align(alignment: Alignment.centerRight, child: length)),
           SizedBox(width: 44, height: 32, child: write),
@@ -580,7 +591,9 @@ class _History extends StatelessWidget {
               final o = overs[i];
               // The other station in this over, if there is one to call.
               final other = !o.mine ? o.source : (o.private ? o.group : null);
-              final to = !o.private ? 'TG ${o.group}' : (o.mine ? '${o.group}' : 'You');
+              final to = !o.private ? 'TG ${o.group}' : (o.mine ? session.label(o.group) : 'You');
+              final person = session.who(o.source);
+              final name = o.mine ? '${session.shownCallsign.isEmpty ? o.source : session.shownCallsign} (you)' : session.label(o.source);
               return Material(
                 color: o.end == null ? Palette.blueWash : Colors.transparent,
                 child: InkWell(
@@ -591,7 +604,16 @@ class _History extends StatelessWidget {
                     decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Palette.rule))),
                     child: _cells(
                       _text(_clockTime(o.start), plain),
-                      _text(o.mine ? '${o.source} (you)' : '${o.source}', o.mine ? plain.copyWith(color: Palette.soft) : plain.copyWith(fontWeight: FontWeight.w700)),
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _text(name, o.mine ? plain.copyWith(color: Palette.soft) : plain.copyWith(fontWeight: FontWeight.w700)),
+                          // Under a callsign, the number it stands for and whose it is.
+                          if (!o.mine && person != null)
+                            _text(identity(person)!, const TextStyle(fontSize: 12, color: Palette.soft)),
+                        ],
+                      ),
                       _text(to, plain),
                       _text(_length(o), plain),
                       other == null
@@ -600,7 +622,7 @@ class _History extends StatelessWidget {
                               padding: EdgeInsets.zero,
                               icon: const Icon(Icons.chat_bubble_outline, size: 16),
                               color: Palette.soft,
-                              tooltip: 'Message $other',
+                              tooltip: 'Message ${session.label(other)}',
                               onPressed: () => onWrite(other),
                             ),
                     ),
@@ -639,7 +661,7 @@ class _TalkButton extends StatelessWidget {
             ? (session.muted ? 'Muted: press to unmute' : 'Live: press to mute')
             : live
                 ? (session.latch ? 'TRANSMITTING: press to stop' : 'TRANSMITTING')
-                : '${session.latch ? 'Press' : 'Hold'} to talk ${call.phase == Phase.connected ? 'to ${call.peer}' : 'on TG ${session.talkGroup}'}';
+                : '${session.latch ? 'Press' : 'Hold'} to talk ${call.phase == Phase.connected ? 'to ${session.label(call.peer)}' : 'on TG ${session.talkGroup}'}';
     final background = live ? Palette.red : (enabled ? Palette.text : Palette.rule);
     final foreground = live || enabled ? Palette.page : Palette.soft;
     return Semantics(

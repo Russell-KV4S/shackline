@@ -13,7 +13,7 @@ use shackline_core::text::Note;
 
 use crate::engine::{Engine, Link, Options, Snapshot};
 use crate::station::Command;
-use crate::{record, store};
+use crate::{directory, record, store};
 
 const SERVER: &str = "https://tetra.freestar.network";
 
@@ -185,6 +185,72 @@ fn prefer(request: &str) -> Result<Value, String> {
     Ok(json!({ "ok": true }))
 }
 
+/// Most stations named in one reply to a search.
+const MATCHES: usize = 6;
+
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum About {
+    /// How the callsign list stands.
+    Status,
+    /// Fetch it now.
+    Update,
+    /// Take it from a file.
+    Import { path: String },
+    /// Whether it updates by itself.
+    Auto { on: bool },
+    /// Who these IDs belong to.
+    Lookup { ids: Vec<u32> },
+    /// Stations by the start of a callsign.
+    Find { text: String },
+}
+
+fn station(id: u32, entry: &shackline_core::directory::Entry) -> Value {
+    json!({ "id": id, "call": entry.callsign, "name": entry.name, "place": entry.place })
+}
+
+fn about(request: &str) -> Result<Value, String> {
+    let request: About = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    match request {
+        About::Status => {}
+        About::Update => directory::update(),
+        About::Import { path } => {
+            let path = path.trim().trim_matches('"');
+            if path.is_empty() {
+                return Err("name the file to import".into());
+            }
+            directory::import(path.into());
+        }
+        About::Auto { on } => {
+            let mut settings = store::load();
+            settings.manual_list = !on;
+            store::save(&settings).map_err(|e| e.to_string())?;
+        }
+        About::Lookup { ids } => {
+            let list = directory::list();
+            return Ok(json!({ "stations": ids.iter().filter_map(|&id| list.get(id).map(|e| station(id, e))).collect::<Vec<_>>() }));
+        }
+        About::Find { text } => {
+            let list = directory::list();
+            return Ok(json!({ "stations": list.find(&text, MATCHES).into_iter().map(|(id, e)| station(id, e)).collect::<Vec<_>>() }));
+        }
+    }
+    let s = directory::status();
+    Ok(json!({
+        "count": s.count,
+        "updated": s.updated,
+        "busy": s.busy.map(|w| match w {
+            directory::Work::Loading => "loading",
+            directory::Work::Downloading => "downloading",
+            directory::Work::Importing => "importing",
+        }),
+        // Not "error", which would mean the request itself was refused.
+        "problem": s.problem,
+        "revision": s.revision,
+        "auto": !store::load().manual_list,
+    }))
+}
+
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Idle => "idle",
@@ -267,6 +333,17 @@ pub unsafe extern "C" fn tx_prefer(request: *const c_char) -> *mut c_char {
     // SAFETY: passed on from the caller.
     let request = unsafe { read(request) };
     reply(move || prefer(request?))
+}
+
+/// The callsign list, connected or not.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_directory(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || about(request?))
 }
 
 /// The state of the connection, and new messages.

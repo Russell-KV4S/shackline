@@ -2,6 +2,7 @@
 //! call handling, and (for the app) a running connection behind a C interface.
 
 pub mod audio;
+pub mod directory;
 pub mod engine;
 mod ffi;
 pub mod record;

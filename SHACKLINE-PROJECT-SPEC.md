@@ -150,6 +150,18 @@ What we send to take and give up the turn follows brew-server's parrot; TetraX a
 - A text sent to our own ID that asks for a report gets one back automatically. Our own talkgroup texts sent back to us are ignored.
 - Sources: the Brew specification, `brew-server` and TetraTerminal's code, read on 4 December 2026. **Nothing here has been seen against TetraX.**
 
+## 7b. Callsign list (RadioID)
+
+Turns DMR IDs into callsigns and names. **Not yet seen working against RadioID itself**: tested only with made-up lists from a stand-in web server and files.
+
+- Source: `https://radioid.net/static/user.csv`, one request, `User-Agent: Shackline/<version>`. The whole list is fetched and looked up locally, so no ID that is heard leaves the computer.
+- Found in other software (4 December 2026): TetraTerminal fetches the same address, in the background, when its copy is over 7 days old; a community tool (lazywalker/radioid) uses `database.radioid.net/static/user.csv`; Pi-Star fetches its own mirror. RadioID's pages put a browser check in front of automated readers, and no terms for programs fetching the list were found.
+- When: at program start if there is no copy or it is over 7 days old (setting "Update by itself", on unless turned off), or on **Update now**. Fallback: **Import file** takes a `user.csv` downloaded in a browser.
+- Columns are found by name in the first line: `RADIO_ID`, `CALLSIGN` (required), `FIRST_NAME`, `LAST_NAME`, `CITY`, `STATE`, `COUNTRY`. A web page, or anything without those two names, is refused and the copy in use stays.
+- Only https (plain http for this computer), certificates checked, at most 100 MB. The copy is `user.csv` beside the settings. It holds real people's details: never commit it.
+- A made-up list of 300,000 rows (21 MB) was taken in in 1.2 s; a callsign search took 16 ms.
+- Code: `core/src/directory.rs` (read, search, fetch), `engine/src/directory.rs` (copy on disk, background thread).
+
 ## 8. Codec build
 
 - Source: ETSI's `C-CODE`, expected in `.shackline\etsi-codec\C-CODE` in the user folder, or `SHACKLINE_CODEC_DIR`. Not part of this project.
@@ -169,7 +181,8 @@ What we send to take and give up the turn follows brew-server's parrot; TetraX a
 | `python -I tests\mock_server.py <shackline.exe>` | 25 checks: login, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
 | `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 69 checks of the app's C interface against the stand-in server |
-| `flutter test` (in `app`) | 20 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
+| `flutter test` (in `app`) | 23 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 The voice test needs the reference programs and encoded speech made by `codec-test\test_codec.py`. Add `--play` for a one-second playback check. The stand-in server reflects our reading of the protocol, not TetraX itself.
 
@@ -205,6 +218,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`).
 - `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
 - `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`.
+- `tx_directory` works the callsign list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text)}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
 
 ### Screens
 
@@ -213,8 +227,10 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - Left menu (hideable; remembered): talkgroups, add, call a station; at its foot **Settings** and **Disconnect**. Below 820 pixels wide it opens over the screen. Leaving a talkgroup asks first, because it restarts the connection.
 - Middle: a banner for who is speaking or the state of a call, "Last heard" with the engine's log behind a second tab, and the talk bar (dark when ready, red only on air). Clicking a station puts its ID in the call box; the speech-bubble button on a row starts a message to it.
 - Right: message panel (hideable; remembered). Send to a station or talkgroup, reply, delivery state. It shares the width when the middle keeps at least 460 pixels, otherwise it covers the screen. Messages are kept only while the program runs.
-- Settings screen: **Login** (ID, network, talkgroups, password, call saving, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **About**. An incoming call closes it.
+- Settings screen: **Login** (ID, network, talkgroups, password, call saving, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
 - On startup the app connects by itself when the ID is saved and the password is remembered; otherwise, or if the login is refused, it shows the login screen. Connecting transmits nothing.
+
+- Where the list knows an ID, the callsign is shown in its place (receiving banner, call titles, last heard, messages, talk button), with name and ID beneath. Stations can be called or written to by callsign; where a callsign has several IDs the user picks one. With no callsign typed, the user's own is taken from the list.
 
 ### Behaviour
 

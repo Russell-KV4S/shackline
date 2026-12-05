@@ -15,7 +15,7 @@ use tungstenite::{Error as WsError, HandshakeError, Message as Ws};
 use url::Url;
 
 use crate::proto::{self, CallId, Message};
-use crate::{clean, hex, sds};
+use crate::{clean, hex, is_this_computer, sds};
 
 const USER_AGENT: &str = concat!("shackline-terminal/", env!("CARGO_PKG_VERSION"));
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -67,7 +67,7 @@ pub struct Stats {
 fn server_url(text: &str) -> Result<Url, Failure> {
     let fatal = |m: &str| Failure::Fatal(m.to_string());
     let url = Url::parse(text).map_err(|_| fatal("server address is not a valid URL"))?;
-    let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    let local = is_this_computer(&url);
     match url.scheme() {
         "https" => Ok(url),
         "http" if local => Ok(url),

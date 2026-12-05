@@ -1,6 +1,8 @@
 /// The settings screen.
 library;
 
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,8 +41,15 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late final _callsign = TextEditingController(text: widget.session.callsign);
+  final _file = TextEditingController(text: _downloaded());
 
   Session get session => widget.session;
+
+  /// Where a browser would have put the list.
+  static String _downloaded() {
+    final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'];
+    return home == null ? 'user.csv' : [home, 'Downloads', 'user.csv'].join(Platform.pathSeparator);
+  }
 
   @override
   void initState() {
@@ -52,6 +61,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     session.removeListener(_watch);
     _callsign.dispose();
+    _file.dispose();
     super.dispose();
   }
 
@@ -83,8 +93,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   const Text('Settings', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                   _section('Login', _login()),
                   _section('Talk button', _talkButton()),
+                  _section('Callsigns', _callsigns()),
                   _section('About', const [
                     Text('Shackline is an independent program that works with FreeSTAR TetraX. It is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack.'),
+                    Text('Names and callsigns come from the RadioID.net list of registered users.'),
                     Text("Its own code is licensed GPL-3.0. Speech uses ETSI's TETRA codec, which is not part of Shackline.", style: TextStyle(color: Palette.soft, fontSize: 13)),
                   ]),
                 ],
@@ -136,7 +148,7 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('settings-callsign'),
         controller: _callsign,
         style: mono.copyWith(fontSize: 16),
-        decoration: boxed('Callsign', helper: 'Shown beside your ID. Not sent to the network.'),
+        decoration: boxed('Callsign', helper: 'Shown beside your ID; if empty, the one listed for it. Not sent to the network.'),
         textCapitalization: TextCapitalization.characters,
         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')), LengthLimitingTextInputFormatter(12)],
         onChanged: session.setCallsign,
@@ -162,6 +174,53 @@ class _SettingsPageState extends State<SettingsPage> {
           alignment: Alignment.centerLeft,
           child: TextButton(style: TextButton.styleFrom(padding: EdgeInsets.zero), onPressed: session.forgetPassword, child: const Text('Forget the saved password')),
         ),
+    ];
+  }
+
+  static String _count(int n) {
+    final digits = '$n';
+    return [for (var i = 0; i < digits.length; i++) '${i > 0 && (digits.length - i) % 3 == 0 ? ',' : ''}${digits[i]}'].join();
+  }
+
+  static String _date(DateTime t) => '${t.year}-${'${t.month}'.padLeft(2, '0')}-${'${t.day}'.padLeft(2, '0')}';
+
+  List<Widget> _callsigns() {
+    final list = session.listing;
+    final busy = list.busy != null;
+    final standing = switch (list.busy) {
+      'downloading' => 'Downloading the list. This can take a minute.',
+      'importing' => 'Reading the file.',
+      'loading' => 'Reading the list.',
+      _ when list.count == 0 => 'No list yet, so stations show as numbers.',
+      _ => '${_count(list.count)} IDs listed${list.updated == null ? '' : ', saved ${_date(list.updated!)}'}.',
+    };
+    return [
+      const Text('Shows who each DMR ID belongs to, using the RadioID.net list. The whole list is kept on this computer, so the IDs you hear are not sent to anyone.'),
+      Text(standing, style: const TextStyle(fontWeight: FontWeight.w600)),
+      if (list.problem != null) Text('Last attempt failed: ${list.problem}', style: const TextStyle(color: Palette.red)),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(onPressed: busy ? null : session.updateList, child: const Text('Update now')),
+      ),
+      SwitchListTile(
+        key: const Key('list-auto'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Update by itself', style: TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: const Text('When Shackline starts, if the list is over a week old', style: TextStyle(color: Palette.soft, fontSize: 12)),
+        value: list.auto,
+        onChanged: session.setListAuto,
+      ),
+      const Text('If the download fails, get user.csv from radioid.net in your web browser and import it here.', style: TextStyle(color: Palette.soft, fontSize: 13)),
+      TextField(
+        key: const Key('list-file'),
+        controller: _file,
+        style: mono.copyWith(fontSize: 13),
+        decoration: boxed('File to import'),
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(onPressed: busy ? null : () => session.importList(_file.text), child: const Text('Import file')),
+      ),
     ];
   }
 

@@ -21,6 +21,10 @@ C-CODE/
 *.blocks
 *.zip
 
+# RadioID's list holds real people's details
+user.csv
+user.part
+
 # Local settings and secrets
 settings.json
 .env

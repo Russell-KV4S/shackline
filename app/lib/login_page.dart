@@ -94,7 +94,7 @@ class _LoginPageState extends State<LoginPage> {
                     key: const Key('callsign'),
                     controller: _callsign,
                     style: mono.copyWith(fontSize: 16),
-                    decoration: boxed('Callsign', helper: 'Optional; shown beside your ID'),
+                    decoration: boxed('Callsign', helper: 'Optional; found from your ID if the list has it'),
                     textCapitalization: TextCapitalization.characters,
                     inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')), LengthLimitingTextInputFormatter(12)],
                   ),

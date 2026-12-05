@@ -84,6 +84,41 @@ class TextMessage {
   bool get mine => state != TextState.received;
 }
 
+/// What the callsign list says about an ID.
+class Person {
+  const Person(this.id, this.call, this.name, this.place);
+
+  factory Person.from(Json j) => Person(j['id'] as int, j['call'] as String, j['name'] as String? ?? '', j['place'] as String? ?? '');
+
+  final int id;
+  final String call;
+  final String name;
+  final String place;
+}
+
+/// How the callsign list stands.
+class Listing {
+  const Listing({this.count = 0, this.updated, this.busy, this.problem, this.auto = true});
+
+  factory Listing.from(Json j) => Listing(
+        count: j['count'] as int? ?? 0,
+        updated: j['updated'] == null ? null : DateTime.fromMillisecondsSinceEpoch((j['updated'] as int) * 1000),
+        busy: j['busy'] as String?,
+        problem: j['problem'] as String?,
+        auto: j['auto'] != false,
+      );
+
+  final int count;
+  final DateTime? updated;
+
+  /// "loading", "downloading", "importing", or nothing.
+  final String? busy;
+  final String? problem;
+
+  /// It updates by itself.
+  final bool auto;
+}
+
 class Session extends ChangeNotifier {
   Session(this.backend, {this.clock = DateTime.now}) {
     try {
@@ -101,9 +136,11 @@ class Session extends ChangeNotifier {
     } catch (e) {
       error = 'Cannot read the settings: $e';
     }
+    _askList({'cmd': 'status'});
   }
 
   static const _every = Duration(milliseconds: 100);
+  static const _listEvery = Duration(milliseconds: 500);
   static const _ringEvery = Duration(seconds: 3);
   static const _logLength = 500;
   static const _historyLength = 200;
@@ -145,6 +182,12 @@ class Session extends ChangeNotifier {
   int unread = 0;
   int _nextRef = 1;
 
+  // The callsign list.
+  Listing listing = const Listing();
+  int _revision = 0;
+  final Map<int, Person?> _people = {};
+  Timer? _listTimer;
+
   /// Kept only while the program runs, to reconnect when talkgroups change.
   String _password = '';
 
@@ -166,6 +209,63 @@ class Session extends ChangeNotifier {
 
   Timer? _timer;
   Timer? _ring;
+
+  /// Who an ID belongs to, if the list says.
+  Person? who(int id) {
+    if (listing.count == 0 || id <= 0) return null;
+    if (_people.containsKey(id)) return _people[id];
+    final found = _stations({'cmd': 'lookup', 'ids': [id]});
+    return _people[id] = found.firstOrNull;
+  }
+
+  /// A station's callsign, or failing that its number.
+  String label(int id) => who(id)?.call ?? '$id';
+
+  /// The user's own callsign: as typed, or else as listed for the ID.
+  String get shownCallsign => callsign.isNotEmpty ? callsign : who(id)?.call ?? '';
+
+  /// Stations whose callsign starts with [text].
+  List<Person> find(String text) => listing.count == 0 || text.trim().length < 3 ? const [] : _stations({'cmd': 'find', 'text': text.trim()});
+
+  /// The ID meant by what was typed: a number, or a callsign that has just one.
+  int? resolve(String text) {
+    final value = text.trim().toUpperCase();
+    if (RegExp(r'^[0-9]+$').hasMatch(value)) {
+      final n = int.parse(value);
+      return n >= 1 && n <= 0xffffff ? n : null;
+    }
+    final exact = find(value).where((p) => p.call == value).toList();
+    return exact.length == 1 ? exact.single.id : null;
+  }
+
+  void updateList() => _askList({'cmd': 'update'});
+  void importList(String path) => _askList({'cmd': 'import', 'path': path});
+  void setListAuto(bool on) => _askList({'cmd': 'auto', 'on': on});
+
+  List<Person> _stations(Json request) {
+    final reply = _guard(() => backend.directory(request));
+    return [for (final s in reply?['stations'] as List? ?? const []) Person.from(s as Json)];
+  }
+
+  /// Asks about the list, and keeps asking while it is being worked on.
+  void _askList(Json request) {
+    final reply = _guard(() => backend.directory(request));
+    if (reply != null) {
+      listing = Listing.from(reply);
+      final revision = reply['revision'] as int? ?? 0;
+      if (revision != _revision) {
+        _revision = revision;
+        _people.clear();
+      }
+    }
+    if (reply != null && listing.busy != null) {
+      _listTimer ??= Timer.periodic(_listEvery, (_) => _askList({'cmd': 'status'}));
+    } else {
+      _listTimer?.cancel();
+      _listTimer = null;
+    }
+    notifyListeners();
+  }
 
   /// Connects with what is set; returns false and sets [error] if it cannot.
   bool connect({required int id, String password = '', required List<int> groups, int? talk, required bool record, required bool remember}) {
@@ -351,6 +451,8 @@ class Session extends ChangeNotifier {
 
   /// Ends the connection as the program closes.
   void shutDown() {
+    _listTimer?.cancel();
+    _listTimer = null;
     _timer?.cancel();
     _timer = null;
     _ring?.cancel();

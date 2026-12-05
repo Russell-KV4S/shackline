@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
+import 'stations.dart';
 import 'theme.dart';
 
 /// The message being written. Kept by the screen, so that hiding the panel
@@ -46,8 +47,12 @@ class MessagePanel extends StatelessWidget {
   final VoidCallback onClose;
 
   int? get _number {
-    final n = int.tryParse(compose.to.text);
-    return n != null && n >= 1 && n <= 0xffffff && (compose.group || n != session.id) ? n : null;
+    if (compose.group) {
+      final n = int.tryParse(compose.to.text);
+      return n != null && n >= 1 && n <= 0xffffff ? n : null;
+    }
+    final n = session.resolve(compose.to.text);
+    return n != session.id ? n : null;
   }
 
   bool get _ready => session.online && _number != null && compose.text.text.trim().isNotEmpty;
@@ -111,9 +116,9 @@ class MessagePanel extends StatelessWidget {
   static String _time(DateTime t) => '${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'.padLeft(2, '0')}';
 
   Widget _entry(TextMessage m) {
-    final who = m.mine
-        ? 'You to ${m.group ? 'TG ' : ''}${m.other}'
-        : '${m.other == 0 ? 'Unknown' : m.other}${m.group ? ' on TG ${m.to}' : ''}';
+    final station = m.mine && m.group ? null : session.who(m.other);
+    final other = m.mine && m.group ? 'TG ${m.other}' : (m.other == 0 ? 'Unknown' : session.label(m.other));
+    final who = m.mine ? 'You to $other' : '$other${m.group ? ' on TG ${m.to}' : ''}';
     final state = switch (m.state) {
       TextState.received => null,
       TextState.sending => 'Sending',
@@ -135,6 +140,7 @@ class MessagePanel extends StatelessWidget {
               Text(_time(m.time), style: mono.copyWith(fontSize: 12, color: Palette.soft)),
             ],
           ),
+          if (station != null) Text(identity(station)!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Palette.soft)),
           m.text == null
               ? const Text('In a form Shackline cannot read. The log shows its contents.', style: TextStyle(color: Palette.soft, fontStyle: FontStyle.italic))
               : Text(m.text!),
@@ -175,15 +181,18 @@ class MessagePanel extends StatelessWidget {
         spacing: 8,
         children: [
           Row(spacing: 6, children: [_kind('Station', false), _kind('Talkgroup', true)]),
-          TextField(
-            key: const Key('text-to'),
-            controller: compose.to,
-            style: mono.copyWith(fontSize: 15),
-            decoration: boxed(compose.group ? 'To talkgroup' : 'To ID'),
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
-            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-          ),
+          if (compose.group)
+            TextField(
+              key: const Key('text-to'),
+              controller: compose.to,
+              style: mono.copyWith(fontSize: 15),
+              decoration: boxed('To talkgroup'),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
+              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+            )
+          else
+            StationField(session, compose.to, fieldKey: const Key('text-to'), label: 'To ID or callsign'),
           TextField(
             key: const Key('text'),
             controller: compose.text,
