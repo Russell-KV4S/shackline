@@ -24,8 +24,8 @@ class RecordingsButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => IconButton(
-        icon: Badge(isLabelVisible: session.hasUnheard, smallSize: 8, backgroundColor: Palette.green, child: const Icon(Icons.replay, size: 21)),
-        color: Palette.page,
+        icon: Badge(isLabelVisible: session.hasUnheard, smallSize: 8, backgroundColor: Brand.green, child: const Icon(Icons.replay, size: 21)),
+        color: context.colours.onBar,
         tooltip: 'Recordings',
         onPressed: () => openRecordings(context, session),
       );
@@ -157,8 +157,8 @@ class _RecordingsPageState extends State<RecordingsPage> {
     return Scaffold(
       appBar: TopBar(
         leading: _selecting
-            ? IconButton(icon: const Icon(Icons.close), color: Palette.page, tooltip: 'Stop selecting', onPressed: () => _select(false))
-            : IconButton(icon: const Icon(Icons.arrow_back), color: Palette.page, tooltip: 'Back', onPressed: () => Navigator.pop(context)),
+            ? IconButton(icon: const Icon(Icons.close), color: context.colours.onBar, tooltip: 'Stop selecting', onPressed: () => _select(false))
+            : IconButton(icon: const Icon(Icons.arrow_back), color: context.colours.onBar, tooltip: 'Back', onPressed: () => Navigator.pop(context)),
       ),
       body: ListenableBuilder(
         listenable: session,
@@ -226,17 +226,17 @@ class _RecordingsPageState extends State<RecordingsPage> {
             else if (some) ...[
               TextButton(onPressed: () => _select(true), child: const Text('Select')),
               TextButton(
-                style: TextButton.styleFrom(foregroundColor: Palette.soft),
+                style: TextButton.styleFrom(foregroundColor: context.colours.soft),
                 onPressed: () => setState(() => _confirming = true),
                 child: const Text('Clear'),
               ),
             ],
           ],
         ),
-        if (_confirming) _notice(Palette.red, Palette.redWash, 'Delete every recording?', [
+        if (_confirming) _notice(context.colours.red, context.colours.redWash, 'Delete every recording?', [
           TextButton(onPressed: () => setState(() => _confirming = false), child: const Text('Keep them')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Palette.red),
+            style: FilledButton.styleFrom(backgroundColor: context.colours.red, foregroundColor: context.colours.page),
             onPressed: () {
               session.clearRecordings();
               setState(() {
@@ -247,8 +247,8 @@ class _RecordingsPageState extends State<RecordingsPage> {
             child: const Text('Delete all'),
           ),
         ]),
-        if (!session.saving) _notice(Palette.amber, Palette.amberWash, 'Saving is turned off in Settings. What was saved before can still be replayed.', const []),
-        if (status != null) _notice(Palette.edge, Palette.side, status, const []),
+        if (!session.saving) _notice(context.colours.amber, context.colours.amberWash, 'Saving is turned off in Settings. What was saved before can still be replayed.', const []),
+        if (status != null) _notice(context.colours.edge, context.colours.side, status, const []),
         if (latest != null && !_selecting) _latest(latest),
         if (some) ...[
           Wrap(
@@ -258,7 +258,7 @@ class _RecordingsPageState extends State<RecordingsPage> {
           ),
           Text(
             '${sizeText(session.recordings.fold(0, (t, r) => t + r.size))} · ${session.recordings.length} of ${session.recordingsMost} recordings',
-            style: const TextStyle(color: Palette.soft, fontSize: 12),
+            style: TextStyle(color: context.colours.soft, fontSize: 12),
           ),
         ],
         const SizedBox.shrink(),
@@ -283,29 +283,29 @@ class _RecordingsPageState extends State<RecordingsPage> {
     return OutlinedButton(
       style: OutlinedButton.styleFrom(
         minimumSize: const Size(80, 36),
-        backgroundColor: on ? Palette.text : Palette.page,
-        foregroundColor: on ? Palette.page : Palette.text,
+        backgroundColor: on ? context.colours.strong : context.colours.page,
+        foregroundColor: on ? context.colours.onStrong : context.colours.text,
       ),
       onPressed: () => setState(() => _filter = filter),
       child: Semantics(selected: on, child: Text(label)),
     );
   }
 
-  Widget _round(bool playing, Color colour, String tooltip, VoidCallback act, {double size = 44}) => IconButton(
-        style: IconButton.styleFrom(backgroundColor: colour, foregroundColor: Palette.page, minimumSize: Size.square(size)),
+  Widget _round(bool playing, Color colour, Color on, String tooltip, VoidCallback act, {double size = 44}) => IconButton(
+        style: IconButton.styleFrom(backgroundColor: colour, foregroundColor: on, minimumSize: Size.square(size)),
         icon: Icon(playing ? Icons.stop : Icons.play_arrow, size: size * 0.55),
         tooltip: tooltip,
         onPressed: act,
       );
 
-  Widget _progress(Replaying p, Color colour) => LinearProgressIndicator(value: p.of > 0 ? (p.at / p.of).clamp(0, 1) : 0, minHeight: 5, color: colour, backgroundColor: Palette.rule);
+  Widget _progress(Replaying p, Color colour) => LinearProgressIndicator(value: p.of > 0 ? (p.at / p.of).clamp(0, 1) : 0, minHeight: 5, color: colour, backgroundColor: context.colours.rule);
 
   /// The quickest way back to what was just missed.
   Widget _latest(Recording r) {
     final playing = session.replaying?.id == r.id ? session.replaying : null;
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(color: Palette.blueWash, border: Border.all(color: Palette.blue), borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(color: context.colours.accentWash, border: Border.all(color: context.colours.accent), borderRadius: BorderRadius.circular(4)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
@@ -313,20 +313,20 @@ class _RecordingsPageState extends State<RecordingsPage> {
           Row(
             spacing: 14,
             children: [
-              _round(playing != null, Palette.blue, playing != null ? 'Stop' : 'Replay last', () => _play(r), size: 52),
+              _round(playing != null, context.colours.accent, context.colours.page, playing != null ? 'Stop' : 'Replay last', () => _play(r), size: 52),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Last received', style: TextStyle(color: Palette.blue, fontSize: 12, fontWeight: FontWeight.w700)),
+                    Text('Last received', style: TextStyle(color: context.colours.accent, fontSize: 12, fontWeight: FontWeight.w700)),
                     Text(recordingTitle(session, r), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 18, fontWeight: FontWeight.w700)),
-                    Text('${when(r.time, session.clock())} · ${span(r.seconds)}', style: const TextStyle(color: Palette.soft, fontSize: 12)),
+                    Text('${when(r.time, session.clock())} · ${span(r.seconds)}', style: TextStyle(color: context.colours.soft, fontSize: 12)),
                   ],
                 ),
               ),
             ],
           ),
-          if (playing != null) _progress(playing, Palette.blue),
+          if (playing != null) _progress(playing, context.colours.accent),
         ],
       ),
     );
@@ -334,7 +334,7 @@ class _RecordingsPageState extends State<RecordingsPage> {
 
   Widget _card(Recording r) {
     final playing = session.replaying?.id == r.id ? session.replaying : null;
-    final accent = r.combined ? Palette.amber : (r.sent ? Palette.red : Palette.blue);
+    final accent = r.combined ? context.colours.amber : (r.sent ? context.colours.red : context.colours.accent);
     final title = recordingTitle(session, r);
     final person = r.sent || r.source == 0 ? null : identity(session.who(r.source));
     final chosen = _selected.contains(r.id);
@@ -342,8 +342,8 @@ class _RecordingsPageState extends State<RecordingsPage> {
       key: ValueKey(r.id),
       padding: const EdgeInsets.only(bottom: 8),
       child: Material(
-        color: chosen || playing != null ? Palette.blueWash : Palette.page,
-        shape: const Border.fromBorderSide(BorderSide(color: Palette.rule)),
+        color: chosen || playing != null ? context.colours.accentWash : context.colours.page,
+        shape: Border.fromBorderSide(BorderSide(color: context.colours.rule)),
         child: InkWell(
           onTap: _selecting ? () => _toggle(r.id) : null,
           child: DecoratedBox(
@@ -360,7 +360,7 @@ class _RecordingsPageState extends State<RecordingsPage> {
                       if (_selecting)
                         Checkbox(value: chosen, semanticLabel: 'Choose $title', onChanged: (_) => _toggle(r.id))
                       else
-                        _round(playing != null, Palette.text, playing != null ? 'Stop $title' : 'Play $title', () => _play(r)),
+                        _round(playing != null, context.colours.strong, context.colours.onStrong, playing != null ? 'Stop $title' : 'Play $title', () => _play(r)),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -368,22 +368,22 @@ class _RecordingsPageState extends State<RecordingsPage> {
                             Row(
                               spacing: 6,
                               children: [
-                                if (r.unheard) Semantics(label: 'Not replayed', child: const Icon(Icons.circle, size: 8, color: Palette.blue)),
+                                if (r.unheard) Semantics(label: 'Not replayed', child: Icon(Icons.circle, size: 8, color: context.colours.accent)),
                                 Flexible(child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 15, fontWeight: FontWeight.w700))),
                                 Text(r.combined ? 'COMBINED' : (r.sent ? 'TX' : 'RX'), style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.w700)),
                               ],
                             ),
-                            if (person != null) Text(person, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Palette.soft, fontSize: 12)),
+                            if (person != null) Text(person, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: context.colours.soft, fontSize: 12)),
                             Text(
                               '${when(r.time, session.clock())} · ${playing == null ? span(r.seconds) : '${span(playing.at)} / ${span(playing.of)}'}',
-                              style: const TextStyle(color: Palette.soft, fontSize: 12),
+                              style: TextStyle(color: context.colours.soft, fontSize: 12),
                             ),
                           ],
                         ),
                       ),
                       if (!_selecting) ...[
-                        IconButton(icon: const Icon(Icons.folder_open, size: 19), color: Palette.soft, tooltip: 'Show the file', onPressed: () => setState(() => _status = session.revealRecording(r.id))),
-                        IconButton(icon: const Icon(Icons.delete_outline, size: 19), color: Palette.soft, tooltip: 'Delete $title', onPressed: () => session.deleteRecordings([r.id])),
+                        IconButton(icon: const Icon(Icons.folder_open, size: 19), color: context.colours.soft, tooltip: 'Show the file', onPressed: () => setState(() => _status = session.revealRecording(r.id))),
+                        IconButton(icon: const Icon(Icons.delete_outline, size: 19), color: context.colours.soft, tooltip: 'Delete $title', onPressed: () => session.deleteRecordings([r.id])),
                       ],
                     ],
                   ),
@@ -404,16 +404,16 @@ class _RecordingsPageState extends State<RecordingsPage> {
           if (none)
             Text(
               session.recordings.isEmpty ? 'Nothing recorded yet. What you hear and what you send is saved here, so you can replay anything you missed.' : 'None of this kind.',
-              style: const TextStyle(color: Palette.soft),
+              style: TextStyle(color: context.colours.soft),
             ),
-          const Text('Kept on this computer only. Replaying plays through your speaker and never transmits.', style: TextStyle(color: Palette.soft, fontSize: 12)),
+          Text('Kept on this computer only. Replaying plays through your speaker and never transmits.', style: TextStyle(color: context.colours.soft, fontSize: 12)),
         ],
       );
 
   Widget _actions() {
     final count = _chosen.length;
     return Container(
-      decoration: const BoxDecoration(color: Palette.side, border: Border(top: BorderSide(color: Palette.edge))),
+      decoration: BoxDecoration(color: context.colours.side, border: Border(top: BorderSide(color: context.colours.edge))),
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: _column(Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -422,7 +422,7 @@ class _RecordingsPageState extends State<RecordingsPage> {
           TextField(
             key: const Key('combine-name'),
             controller: _name,
-            decoration: boxed('Name for the combined recording (optional)'),
+            decoration: boxed(context, 'Name for the combined recording (optional)'),
             inputFormatters: [LengthLimitingTextInputFormatter(60)],
           ),
           Row(
@@ -430,13 +430,13 @@ class _RecordingsPageState extends State<RecordingsPage> {
             children: [
               Expanded(
                 child: FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: Palette.text, disabledBackgroundColor: Palette.rule, disabledForegroundColor: Palette.soft),
+                  style: FilledButton.styleFrom(backgroundColor: context.colours.strong, foregroundColor: context.colours.onStrong, disabledBackgroundColor: context.colours.rule, disabledForegroundColor: context.colours.soft),
                   onPressed: count >= 2 ? _combine : null,
                   child: Text('Combine ($count)'),
                 ),
               ),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Palette.red, disabledBackgroundColor: Palette.rule, disabledForegroundColor: Palette.soft),
+                style: FilledButton.styleFrom(backgroundColor: context.colours.red, foregroundColor: context.colours.page, disabledBackgroundColor: context.colours.rule, disabledForegroundColor: context.colours.soft),
                 onPressed: count >= 1 ? _deleteChosen : null,
                 child: const Text('Delete chosen'),
               ),

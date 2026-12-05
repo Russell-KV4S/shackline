@@ -14,7 +14,7 @@ use shackline_core::text::Note;
 use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
 use crate::library::{Clip, Library};
-use crate::{directory, library, record, replay, store, update, voice};
+use crate::{audio, cast, directory, library, record, replay, store, update, voice};
 use shackline_codec::Step;
 
 const SERVER: &str = "https://tetra.freestar.network";
@@ -123,6 +123,8 @@ enum Request {
     Answer,
     Hangup,
     Group { id: u32 },
+    /// Whether received audio is muted. Works connected or not, and sends nothing.
+    Mute { on: bool },
     /// A text message to a station, or with `group` to a talkgroup.
     Text { r#ref: u32, to: u32, #[serde(default)] group: bool, text: String },
 }
@@ -145,6 +147,10 @@ fn command(request: &str) -> Result<Value, String> {
             let _ = store::save(&settings);
             Command::SelectGroup(id)
         }
+        Request::Mute { on } => {
+            audio::set_muted(on);
+            return Ok(json!({ "ok": true }));
+        }
         Request::Text { r#ref, to, group, text } => Command::Text { id: r#ref, to: number(to)?, group, text },
     };
     engine().as_ref().ok_or("not connected")?.command(command);
@@ -162,6 +168,8 @@ struct Preferences {
     record: Option<bool>,
     /// Most recordings kept.
     recordings: Option<u32>,
+    /// A colour theme's name, or "system".
+    theme: Option<String>,
 }
 
 fn callsign(text: &str) -> Result<String, String> {
@@ -171,6 +179,14 @@ fn callsign(text: &str) -> Result<String, String> {
     } else {
         Err("a callsign is up to 12 letters and numbers".into())
     }
+}
+
+/// The name as kept. Which names mean anything is the screens' business.
+fn theme(name: &str) -> Result<String, String> {
+    if name.len() > 32 || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err("that is not the name of a theme".into());
+    }
+    Ok(if name == "system" { String::new() } else { name.into() })
 }
 
 fn prefer(request: &str) -> Result<Value, String> {
@@ -193,6 +209,9 @@ fn prefer(request: &str) -> Result<Value, String> {
     }
     if let Some(most) = p.recordings {
         settings.recordings = most.clamp(library::FEWEST, library::MOST);
+    }
+    if let Some(name) = p.theme {
+        settings.theme = theme(&name)?;
     }
     store::save(&settings).map_err(|e| e.to_string())?;
     if p.recordings.is_some() {
@@ -422,6 +441,39 @@ fn updates(request: &str) -> Result<Value, String> {
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Casting {
+    Status,
+    /// Look for devices on the local network.
+    Search,
+    Start { address: String, #[serde(default)] port: Option<u16>, #[serde(default)] name: String },
+    Stop,
+    /// Whether to play on this computer too.
+    Here { on: bool },
+}
+
+fn casting(request: &str) -> Result<Value, String> {
+    let request: Casting = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    match request {
+        Casting::Status => {}
+        Casting::Search => cast::search(),
+        Casting::Start { address, port, name } => cast::start(&address, port.unwrap_or(cast::PORT), &name)?,
+        Casting::Stop => cast::stop(),
+        Casting::Here { on } => cast::set_here(on),
+    }
+    let s = cast::status();
+    Ok(json!({
+        "searching": s.searching,
+        "devices": s.devices.iter().map(|d| json!({ "name": d.name, "model": d.model, "address": d.address.to_string(), "port": d.port })).collect::<Vec<_>>(),
+        "state": match s.state { cast::State::Off => "off", cast::State::Connecting => "connecting", cast::State::Casting => "casting" },
+        "device": s.device,
+        "here": s.here,
+        // Not "error", which would mean the request itself was refused.
+        "problem": s.problem,
+    }))
+}
+
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Idle => "idle",
@@ -551,6 +603,17 @@ pub unsafe extern "C" fn tx_update(request: *const c_char) -> *mut c_char {
     reply(move || updates(request?))
 }
 
+/// Casting received audio to a device on the local network.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_cast(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || casting(request?))
+}
+
 /// The state of the connection, and new messages.
 #[unsafe(no_mangle)]
 pub extern "C" fn tx_poll() -> *mut c_char {
@@ -562,6 +625,7 @@ pub extern "C" fn tx_poll() -> *mut c_char {
 pub extern "C" fn tx_stop() -> *mut c_char {
     reply(|| {
         replay::stop();
+        cast::stop();
         let old = engine().take();
         if let Some(old) = old {
             old.stop();

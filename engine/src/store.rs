@@ -43,6 +43,8 @@ pub struct Settings {
     pub manual_list: bool,
     /// New releases are only looked for when the user asks.
     pub manual_update: bool,
+    /// The colour theme chosen, by name; empty to follow the computer.
+    pub theme: String,
 }
 
 impl Settings {

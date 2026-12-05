@@ -75,6 +75,20 @@ class FakeBackend implements Backend {
     return release;
   }
 
+  /// Casting: what was asked of it, and how it stands.
+  Json casting = {'searching': false, 'devices': [], 'state': 'off', 'device': null, 'here': false, 'problem': null};
+  final castAsked = <Json>[];
+
+  @override
+  Json cast(Json request) {
+    final cmd = request['cmd'];
+    if (cmd != 'status') castAsked.add(request);
+    if (cmd == 'start') casting = {...casting, 'state': 'connecting', 'device': request['name']};
+    if (cmd == 'stop') casting = {...casting, 'state': 'off', 'device': null};
+    if (cmd == 'here') casting = {...casting, 'here': request['on']};
+    return casting;
+  }
+
   /// Recordings, and what was asked of them.
   List<Json> clips = [];
   Json? playing;
@@ -209,6 +223,63 @@ void main() {
     // Logging in again, as when talkgroups change, keeps it.
     session.setGroups([91, 92]);
     expect(backend.started.last['essid'], 12);
+    session.shutDown();
+  });
+
+  testWidgets('mutes and unmutes received audio, and stays muted over a new login', (tester) async {
+    final (backend, session) = await connected(tester);
+    expect(find.text('Sound on'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('sound')));
+    await tester.pump();
+    expect(backend.sent.last, {'cmd': 'mute', 'on': true});
+    expect(find.text('Sound off'), findsOneWidget);
+    session.setGroups([91]);
+    await tester.pump(tick);
+    expect(find.text('Sound off'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('sound')));
+    await tester.pump();
+    expect(backend.sent.last, {'cmd': 'mute', 'on': false});
+    expect(find.text('Sound on'), findsOneWidget);
+    // Nothing was transmitted.
+    expect(backend.commands, ['mute', 'mute']);
+    session.shutDown();
+  });
+
+  testWidgets('casts to a device that is picked, and stops', (tester) async {
+    final (backend, session) = await connected(tester);
+    backend.casting = {...backend.casting, 'devices': [{'name': 'Test TV', 'model': 'Chromecast', 'address': '192.168.1.20', 'port': 8009}]};
+    // Looking only happens when asked for.
+    expect(backend.castAsked, isEmpty);
+    await tester.tap(find.byKey(const Key('cast')));
+    await tester.pumpAndSettle();
+    expect(backend.castAsked, [{'cmd': 'search'}]);
+    await tester.tap(find.text('Test TV'));
+    await tester.pump();
+    expect(backend.castAsked.last, {'cmd': 'start', 'address': '192.168.1.20', 'port': 8009, 'name': 'Test TV'});
+    expect(find.text('Connecting to Test TV…'), findsOneWidget);
+    backend.casting = {...backend.casting, 'state': 'casting'};
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Casting to Test TV'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('cast-here')));
+    await tester.pump();
+    expect(backend.castAsked.last, {'cmd': 'here', 'on': true});
+    await tester.tap(find.text('Stop casting'));
+    await tester.pump();
+    expect(backend.castAsked.last, {'cmd': 'stop'});
+    expect(find.text('Stop casting'), findsNothing);
+    // A failure is explained.
+    backend.casting = {...backend.casting, 'problem': 'the device stopped answering'};
+    await tester.enterText(find.byKey(const Key('cast-address')), '192.168.1.30');
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Cast'));
+    await tester.pump();
+    expect(backend.castAsked.last, {'cmd': 'start', 'address': '192.168.1.30', 'port': null, 'name': ''});
+    expect(find.text('the device stopped answering'), findsOneWidget);
+    // Casting does not transmit, and a call closes the list.
+    expect(backend.commands, isEmpty);
+    backend.incoming();
+    await tester.pump(tick);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Cast received audio'), findsNothing);
     session.shutDown();
   });
 

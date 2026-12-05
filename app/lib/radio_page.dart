@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'cast.dart';
 import 'main.dart';
 import 'messages.dart';
 import 'recordings.dart';
@@ -140,30 +141,31 @@ class _RadioPageState extends State<RadioPage> {
           callsign: session.shownCallsign,
           leading: IconButton(
             icon: const Icon(Icons.menu),
-            color: Palette.page,
+            color: context.colours.onBar,
             tooltip: _menuShown ? 'Hide menu' : 'Show menu',
             onPressed: () => _showMenu(!_menuShown),
           ),
           trailing: [
             Semantics(
               label: session.online ? 'Online' : 'Connecting',
-              child: Icon(Icons.circle, size: 9, color: session.online ? Palette.green : Palette.orange),
+              child: Icon(Icons.circle, size: 9, color: session.online ? Brand.green : Brand.orange),
             ),
             if (width >= 520) ...[
               const SizedBox(width: 8),
-              ExcludeSemantics(child: Text(session.online ? 'Online' : 'Connecting', style: const TextStyle(color: Palette.page))),
+              ExcludeSemantics(child: Text(session.online ? 'Online' : 'Connecting', style: TextStyle(color: context.colours.onBar))),
             ],
             const SizedBox(width: 12),
+            CastToggle(session),
             RecordingsButton(session),
             IconButton(
               icon: Badge(
                 isLabelVisible: session.unread > 0,
                 label: Text('${session.unread}'),
-                backgroundColor: Palette.orange,
-                textColor: Palette.text,
+                backgroundColor: Brand.orange,
+                textColor: Brand.ink,
                 child: Icon(session.messagesOpen ? Icons.chat_bubble : Icons.chat_bubble_outline, size: 20),
               ),
-              color: Palette.page,
+              color: context.colours.onBar,
               tooltip: session.messagesOpen ? 'Hide messages' : 'Show messages',
               onPressed: () => _showMessages(!session.messagesOpen),
             ),
@@ -219,10 +221,10 @@ class _RadioPageState extends State<RadioPage> {
   /// Talkgroups and the dialler, with the settings at the bottom.
   Widget _menu() {
     return Material(
-      color: Palette.side,
+      color: context.colours.side,
       child: DecoratedBox(
         position: DecorationPosition.foreground,
-        decoration: const BoxDecoration(border: Border(right: BorderSide(color: Palette.rule))),
+        decoration: BoxDecoration(border: Border(right: BorderSide(color: context.colours.rule))),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -236,7 +238,7 @@ class _RadioPageState extends State<RadioPage> {
                       children: [
                         const Padding(padding: EdgeInsets.fromLTRB(16, 14, 16, 8), child: Text('Talkgroups', style: TextStyle(fontWeight: FontWeight.w700))),
                         if (session.groups.isEmpty)
-                          const Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('None joined. Add one to talk to a group.', style: TextStyle(color: Palette.soft, fontSize: 13))),
+                          Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('None joined. Add one to talk to a group.', style: TextStyle(color: context.colours.soft, fontSize: 13))),
                         for (final g in session.groups) _groupRow(g),
                         Align(
                           alignment: Alignment.centerLeft,
@@ -246,7 +248,7 @@ class _RadioPageState extends State<RadioPage> {
                           ),
                         ),
                         const Spacer(),
-                        const Divider(height: 1, color: Palette.rule),
+                        Divider(height: 1, color: context.colours.rule),
                         Padding(
                           padding: const EdgeInsets.all(16),
                           child: Column(
@@ -266,7 +268,7 @@ class _RadioPageState extends State<RadioPage> {
                 ],
               ),
             ),
-            const Divider(height: 1, color: Palette.edge),
+            Divider(height: 1, color: context.colours.edge),
             _footer(Icons.settings_outlined, 'Settings', () {
               setState(() => _menuOver = false);
               openSettings(context, session);
@@ -286,7 +288,7 @@ class _RadioPageState extends State<RadioPage> {
             spacing: 12,
             children: [
               const SizedBox(width: 4),
-              Icon(icon, size: 19, color: Palette.soft),
+              Icon(icon, size: 19, color: context.colours.soft),
               Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
             ],
           ),
@@ -295,10 +297,10 @@ class _RadioPageState extends State<RadioPage> {
 
   Widget _groupRow(int g) {
     final chosen = g == session.talkGroup;
-    final colour = chosen ? Palette.page : Palette.text;
+    final colour = chosen ? context.colours.page : context.colours.text;
     return Material(
-      color: chosen ? Palette.blue : Colors.transparent,
-      shape: const Border(bottom: BorderSide(color: Palette.rule)),
+      color: chosen ? context.colours.accent : Colors.transparent,
+      shape: Border(bottom: BorderSide(color: context.colours.rule)),
       child: InkWell(
         onTap: () {
           session.selectGroup(g);
@@ -316,12 +318,12 @@ class _RadioPageState extends State<RadioPage> {
                   child: Text(
                     chosen ? 'Transmit' : (g == 9990 ? 'Parrot' : ''),
                     textAlign: TextAlign.right,
-                    style: TextStyle(color: chosen ? Palette.page : Palette.soft, fontSize: 13, fontWeight: chosen ? FontWeight.w600 : FontWeight.w400),
+                    style: TextStyle(color: chosen ? context.colours.page : context.colours.soft, fontSize: 13, fontWeight: chosen ? FontWeight.w600 : FontWeight.w400),
                   ),
                 ),
                 IconButton(
                   icon: const Icon(Icons.close, size: 16),
-                  color: chosen ? Palette.page : Palette.soft,
+                  color: chosen ? context.colours.page : context.colours.soft,
                   tooltip: 'Leave talkgroup $g',
                   onPressed: _changeable ? () => _leave(g) : null,
                 ),
@@ -344,13 +346,13 @@ class _RadioPageState extends State<RadioPage> {
       );
 
   Widget _callButton() => FilledButton(
-        style: FilledButton.styleFrom(backgroundColor: Palette.text),
+        style: FilledButton.styleFrom(backgroundColor: context.colours.strong, foregroundColor: context.colours.onStrong),
         onPressed: _free ? () => _dial(false) : null,
         child: const Text('Call'),
       );
 
   Widget _duplexButton(String label) => OutlinedButton(
-        style: OutlinedButton.styleFrom(backgroundColor: Palette.page),
+        style: OutlinedButton.styleFrom(backgroundColor: context.colours.page),
         onPressed: _free ? () => _dial(true) : null,
         child: Text(label),
       );
@@ -360,9 +362,9 @@ class _RadioPageState extends State<RadioPage> {
     Widget tab(String label, bool log) {
       final on = _showLog == log;
       return DecoratedBox(
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: on ? Palette.text : Colors.transparent, width: 2))),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: on ? context.colours.text : Colors.transparent, width: 2))),
         child: TextButton(
-          style: TextButton.styleFrom(foregroundColor: on ? Palette.text : Palette.soft),
+          style: TextButton.styleFrom(foregroundColor: on ? context.colours.text : context.colours.soft),
           onPressed: () => setState(() => _showLog = log),
           child: Text(label),
         ),
@@ -388,9 +390,15 @@ class _RadioPageState extends State<RadioPage> {
   }
 
   Widget _talkBar(double side) => Container(
-        decoration: const BoxDecoration(border: Border(top: BorderSide(color: Palette.rule))),
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: context.colours.rule))),
         padding: EdgeInsets.fromLTRB(side, 12, side, 16),
-        child: _TalkButton(session),
+        child: Row(
+          spacing: 8,
+          children: [
+            Expanded(child: _TalkButton(session)),
+            _SoundButton(session),
+          ],
+        ),
       );
 }
 
@@ -405,15 +413,16 @@ class _Banner extends StatelessWidget {
     final call = session.call;
     final heard = session.heard;
     final onAir = session.transmitting && !(call.duplex && session.muted);
-    if (call.phase != Phase.idle) return _inCall(call, onAir);
-    if (!session.online) return _frame(Palette.amber, Palette.amberWash, 'Offline', 'Not connected yet', 'The log gives the reason', '');
+    if (call.phase != Phase.idle) return _inCall(context, call, onAir);
+    if (!session.online) return _frame(context, context.colours.amber, context.colours.amberWash, 'Offline', 'Not connected yet', 'The log gives the reason', '');
     if (session.transmitting) {
-      return _frame(Palette.red, Palette.redWash, 'Transmitting', 'TG ${session.talkGroup}', 'You are on the air', 'Group call');
+      return _frame(context, context.colours.red, context.colours.redWash, 'Transmitting', 'TG ${session.talkGroup}', 'You are on the air', 'Group call');
     }
     if (heard != null) {
       return _frame(
-        Palette.blue,
-        Palette.blueWash,
+        context,
+        context.colours.accent,
+        context.colours.accentWash,
         'Receiving',
         session.label(heard.source),
         heard.private ? 'Individual call' : 'Talkgroup ${heard.group}',
@@ -421,13 +430,13 @@ class _Banner extends StatelessWidget {
         who: identity(session.who(heard.source), place: true),
       );
     }
-    return _frame(Palette.soft, Palette.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', 'Selected to transmit');
+    return _frame(context, context.colours.soft, context.colours.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', 'Selected to transmit');
   }
 
-  Widget _tag(Color colour, String text) => Container(
+  Widget _tag(BuildContext context, Color colour, String text) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(color: colour, borderRadius: BorderRadius.circular(3)),
-        child: Text(text, style: const TextStyle(color: Palette.page, fontWeight: FontWeight.w700)),
+        child: Text(text, style: TextStyle(color: context.colours.page, fontWeight: FontWeight.w700)),
       );
 
   Widget _box(Color colour, Color wash, Widget child) => Container(
@@ -440,7 +449,7 @@ class _Banner extends StatelessWidget {
 
   /// [big] is set large in the station face unless it is a word. [who] says who a
   /// callsign shown there belongs to.
-  Widget _frame(Color colour, Color wash, String state, String big, String right, String under, {String? who}) {
+  Widget _frame(BuildContext context, Color colour, Color wash, String state, String big, String right, String under, {String? who}) {
     final number = who != null || int.tryParse(big) != null || big.startsWith('TG ');
     final headline = FittedBox(
       fit: BoxFit.scaleDown,
@@ -459,7 +468,7 @@ class _Banner extends StatelessWidget {
           crossAxisAlignment: side,
           children: [
             Text(right, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-            Text(under, style: const TextStyle(color: Palette.soft)),
+            Text(under, style: TextStyle(color: context.colours.soft)),
           ],
         );
     return _box(
@@ -472,11 +481,11 @@ class _Banner extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 4,
-                children: [_tag(colour, state), main, detail(CrossAxisAlignment.start)],
+                children: [_tag(context, colour, state), main, detail(CrossAxisAlignment.start)],
               )
             : Row(
                 children: [
-                  _tag(colour, state),
+                  _tag(context, colour, state),
                   const SizedBox(width: 24),
                   Expanded(child: main),
                   const SizedBox(width: 16),
@@ -487,11 +496,11 @@ class _Banner extends StatelessWidget {
     );
   }
 
-  Widget _inCall(CallState call, bool onAir) {
+  Widget _inCall(BuildContext context, CallState call, bool onAir) {
     final incoming = call.phase == Phase.incoming;
     final live = onAir && call.phase == Phase.connected;
-    final colour = incoming ? Palette.amber : (live ? Palette.red : Palette.blue);
-    final wash = incoming ? Palette.amberWash : (live ? Palette.redWash : Palette.blueWash);
+    final colour = incoming ? context.colours.amber : (live ? context.colours.red : context.colours.accent);
+    final wash = incoming ? context.colours.amberWash : (live ? context.colours.redWash : context.colours.accentWash);
     final peer = session.label(call.peer);
     final person = session.who(call.peer);
     final title = switch (call.phase) {
@@ -520,7 +529,7 @@ class _Banner extends StatelessWidget {
           Row(
             spacing: 12,
             children: [
-              _tag(colour, call.duplex ? 'Full duplex' : 'Half duplex'),
+              _tag(context, colour, call.duplex ? 'Full duplex' : 'Half duplex'),
               Expanded(child: Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
             ],
           ),
@@ -531,7 +540,7 @@ class _Banner extends StatelessWidget {
             children: [
               if (incoming) FilledButton(onPressed: session.answer, child: const Text('Answer')),
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Palette.red),
+                style: FilledButton.styleFrom(backgroundColor: context.colours.red, foregroundColor: context.colours.page),
                 onPressed: session.hangUp,
                 child: Text(incoming ? 'Reject' : 'Hang up'),
               ),
@@ -576,16 +585,16 @@ class _History extends StatelessWidget {
   Widget build(BuildContext context) {
     final overs = session.history;
     if (overs.isEmpty) {
-      return const Padding(padding: EdgeInsets.fromLTRB(24, 16, 24, 0), child: Text('Nobody heard yet.', style: TextStyle(color: Palette.soft)));
+      return Padding(padding: EdgeInsets.fromLTRB(24, 16, 24, 0), child: Text('Nobody heard yet.', style: TextStyle(color: context.colours.soft)));
     }
-    const heading = TextStyle(color: Palette.soft, fontWeight: FontWeight.w600);
+    final heading = TextStyle(color: context.colours.soft, fontWeight: FontWeight.w600);
     final plain = mono.copyWith(fontSize: 14);
     return Column(
       children: [
         Container(
           margin: const EdgeInsets.symmetric(horizontal: 24),
           padding: const EdgeInsets.symmetric(vertical: 6),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Palette.edge))),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: context.colours.edge))),
           child: _cells(_text('Time', heading), _text('Station', heading), _text('To', heading), _text('Length', heading)),
         ),
         Expanded(
@@ -599,23 +608,23 @@ class _History extends StatelessWidget {
               final person = session.who(o.source);
               final name = o.mine ? '${session.shownCallsign.isEmpty ? o.source : session.shownCallsign} (you)' : session.label(o.source);
               return Material(
-                color: o.end == null ? Palette.blueWash : Colors.transparent,
+                color: o.end == null ? context.colours.accentWash : Colors.transparent,
                 child: InkWell(
                   onTap: other == null ? null : () => onPick(other),
                   child: Container(
                     margin: const EdgeInsets.symmetric(horizontal: 24),
                     padding: const EdgeInsets.symmetric(vertical: 5),
-                    decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Palette.rule))),
+                    decoration: BoxDecoration(border: Border(bottom: BorderSide(color: context.colours.rule))),
                     child: _cells(
                       _text(_clockTime(o.start), plain),
                       Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _text(name, o.mine ? plain.copyWith(color: Palette.soft) : plain.copyWith(fontWeight: FontWeight.w700)),
+                          _text(name, o.mine ? plain.copyWith(color: context.colours.soft) : plain.copyWith(fontWeight: FontWeight.w700)),
                           // Under a callsign, the number it stands for and whose it is.
                           if (!o.mine && person != null)
-                            _text(identity(person)!, const TextStyle(fontSize: 12, color: Palette.soft)),
+                            _text(identity(person)!, TextStyle(fontSize: 12, color: context.colours.soft)),
                         ],
                       ),
                       _text(to, plain),
@@ -625,7 +634,7 @@ class _History extends StatelessWidget {
                           : IconButton(
                               padding: EdgeInsets.zero,
                               icon: const Icon(Icons.chat_bubble_outline, size: 16),
-                              color: Palette.soft,
+                              color: context.colours.soft,
                               tooltip: 'Message ${session.label(other)}',
                               onPressed: () => onWrite(other),
                             ),
@@ -666,8 +675,8 @@ class _TalkButton extends StatelessWidget {
             : live
                 ? (session.latch ? 'TRANSMITTING: press to stop' : 'TRANSMITTING')
                 : '${session.latch ? 'Press' : 'Hold'} to talk ${call.phase == Phase.connected ? 'to ${session.label(call.peer)}' : 'on TG ${session.talkGroup}'}';
-    final background = live ? Palette.red : (enabled ? Palette.text : Palette.rule);
-    final foreground = live || enabled ? Palette.page : Palette.soft;
+    final background = live ? context.colours.red : (enabled ? context.colours.strong : context.colours.rule);
+    final foreground = live ? context.colours.page : (enabled ? context.colours.onStrong : context.colours.soft);
     return Semantics(
       button: true,
       label: label,
@@ -707,6 +716,42 @@ class _TalkButton extends StatelessWidget {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Mutes and unmutes received audio. Amber while muted, so that silence is not
+/// mistaken for a quiet channel.
+class _SoundButton extends StatelessWidget {
+  const _SoundButton(this.session);
+
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final off = session.silenced;
+    return Tooltip(
+      message: off ? 'Unmute received audio' : 'Mute received audio',
+      child: OutlinedButton(
+        key: const Key('sound'),
+        style: OutlinedButton.styleFrom(
+          fixedSize: const Size(96, 76),
+          padding: EdgeInsets.zero,
+          foregroundColor: context.colours.text,
+          backgroundColor: off ? context.colours.amberWash : context.colours.page,
+          side: BorderSide(color: off ? context.colours.amber : context.colours.edge, width: off ? 2 : 1),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        ),
+        onPressed: session.toggleSound,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 4,
+          children: [
+            Icon(off ? Icons.volume_off : Icons.volume_up),
+            Text(off ? 'Sound off' : 'Sound on', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+          ],
         ),
       ),
     );
@@ -757,7 +802,7 @@ class _AddGroupState extends State<_AddGroup> {
       content: TextField(
         controller: _text,
         autofocus: true,
-        decoration: boxed('Talkgroup number', helper: 'The connection restarts to join it'),
+        decoration: boxed(context, 'Talkgroup number', helper: 'The connection restarts to join it'),
         keyboardType: TextInputType.number,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
         onSubmitted: (_) => _done(),

@@ -13,7 +13,7 @@ use shackline_core::voice::{Output, Receiver};
 use crate::audio::{Microphone, Player};
 use crate::library::About;
 use crate::record::Recorder;
-use crate::{hint, keyboard, say};
+use crate::{cast, hint, keyboard, say};
 
 /// Where received audio goes.
 pub struct Sinks {
@@ -33,10 +33,11 @@ impl Sinks {
                 }
             }
             Output::Audio { data, samples } => {
-                if let Some(p) = &mut self.player
-                    && !self.mute
-                {
-                    p.push(samples);
+                if !self.mute {
+                    if let Some(p) = &mut self.player {
+                        p.push(samples);
+                    }
+                    cast::heard(samples);
                 }
                 if let Some(r) = &mut self.recorder {
                     r.add(data, samples);

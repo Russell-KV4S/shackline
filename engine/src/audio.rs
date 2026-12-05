@@ -1,7 +1,7 @@
 //! The default output (to play calls) and input (the microphone), at 8 kHz on our side.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -12,6 +12,25 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 use shackline_core::voice::SAMPLE_RATE;
 
 const GROUP_LAG_MS: usize = 3000;
+
+/// The user has muted received audio. It lasts while the program runs, over any
+/// number of connections.
+static MUTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_muted(on: bool) {
+    MUTED.store(on, Ordering::Relaxed);
+}
+
+pub fn muted() -> bool {
+    MUTED.load(Ordering::Relaxed)
+}
+
+/// Received audio is being heard on a cast device instead of here.
+static ELSEWHERE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_elsewhere(on: bool) {
+    ELSEWHERE.store(on, Ordering::Relaxed);
+}
 
 #[derive(Default)]
 struct Queue {
@@ -24,6 +43,8 @@ struct Queue {
 struct Shared {
     queue: Mutex<Queue>,
     played: AtomicU64,
+    /// Plays what is received, so the mute applies. A replay is asked for, and is heard.
+    mutable: AtomicBool,
 }
 
 pub struct Player {
@@ -45,7 +66,7 @@ impl Player {
         let rate = config.sample_rate;
         // Wait for 240 ms before starting, to ride over uneven arrival.
         let prime = rate as usize * 240 / 1000;
-        let shared = Arc::new(Shared { queue: Mutex::new(Queue::default()), played: AtomicU64::new(0) });
+        let shared = Arc::new(Shared { queue: Mutex::new(Queue::default()), played: AtomicU64::new(0), mutable: AtomicBool::new(false) });
         let stream = match format {
             SampleFormat::F32 => stream::<f32>(&device, config, shared.clone(), prime),
             SampleFormat::I16 => stream::<i16>(&device, config, shared.clone(), prime),
@@ -62,6 +83,11 @@ impl Player {
             most_ms: GROUP_LAG_MS,
             _stream: stream,
         })
+    }
+
+    /// Makes this the player of received audio, silenced while muted.
+    pub fn obey_mute(&self) {
+        self.shared.mutable.store(true, Ordering::Relaxed);
     }
 
     pub fn push(&mut self, samples: &[i16]) {
@@ -119,25 +145,32 @@ fn stream<T: SizedSample + FromSample<f32>>(
         .build_output_stream(
             config,
             move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let mut q = shared.queue.lock().unwrap();
-                if !q.playing && (q.samples.len() >= prime || (q.flush && !q.samples.is_empty())) {
-                    q.playing = true;
-                }
-                let mut played = 0;
-                for frame in out.chunks_mut(channels) {
-                    let next = if q.playing { q.samples.pop_front() } else { None };
-                    match next {
-                        Some(_) => played += 1,
-                        None => q.playing = false,
-                    }
-                    frame.fill(T::from_sample(next.unwrap_or(0.0)));
-                }
+                let quiet = shared.mutable.load(Ordering::Relaxed) && (muted() || ELSEWHERE.load(Ordering::Relaxed));
+                let played = fill(&mut shared.queue.lock().unwrap(), out, channels, prime, quiet);
                 shared.played.fetch_add(played, Ordering::Relaxed);
             },
             |e| crate::say(format!("audio output problem: {e}")),
             None,
         )
         .map_err(|e| e.to_string())
+}
+
+/// Gives the device its next samples and returns how many were taken. When quiet,
+/// audio is used up at the same rate, so unmuting carries on with what is current.
+fn fill<T: SizedSample + FromSample<f32>>(q: &mut Queue, out: &mut [T], channels: usize, prime: usize, quiet: bool) -> u64 {
+    if !q.playing && (q.samples.len() >= prime || (q.flush && !q.samples.is_empty())) {
+        q.playing = true;
+    }
+    let mut played = 0;
+    for frame in out.chunks_mut(channels) {
+        let next = if q.playing { q.samples.pop_front() } else { None };
+        match next {
+            Some(_) => played += 1,
+            None => q.playing = false,
+        }
+        frame.fill(T::from_sample(if quiet { 0.0 } else { next.unwrap_or(0.0) }));
+    }
+    played
 }
 
 /// Captures from the default input device while it exists.
@@ -284,6 +317,17 @@ mod tests {
         let reference = 0.5 / 2f64.sqrt();
         assert!((level(1000.0) / reference - 1.0).abs() < 0.03, "{}", level(1000.0));
         assert!(level(6000.0) / reference < 0.02, "{}", level(6000.0));
+    }
+
+    #[test]
+    fn muted_audio_is_used_up_but_not_heard() {
+        let mut q = Queue { samples: (0..8).map(|_| 0.5).collect(), ..Queue::default() };
+        let mut out = [1.0f32; 4];
+        assert_eq!(fill(&mut q, &mut out, 2, 1, true), 2);
+        assert_eq!(out, [0.0; 4]);
+        assert_eq!(q.samples.len(), 6);
+        assert_eq!(fill(&mut q, &mut out, 2, 1, false), 2);
+        assert_eq!(out, [0.5; 4]);
     }
 
     #[test]

@@ -21,8 +21,16 @@ void main() {
     expect(engine.stop(), containsPair('ok', true));
     expect(engine.prefer({'latch': true}), containsPair('ok', true));
     expect(engine.load(), containsPair('latch', true));
+
+    // A theme is kept by name; following the system is kept as nothing.
+    expect(engine.prefer({'theme': 'tokyo-night'}), containsPair('ok', true));
+    expect(engine.load(), containsPair('theme', 'tokyo-night'));
+    expect(engine.prefer({'theme': 'Not A Name'}), contains('error'));
+    expect(engine.prefer({'theme': 'system'}), containsPair('ok', true));
+    expect(engine.load(), containsPair('theme', ''));
     expect(engine.voice({'cmd': 'status'}), containsPair('busy', null));
     expect(engine.recordings({'cmd': 'status'}), containsPair('playing', null));
+    expect(engine.cast({'cmd': 'status'}), containsPair('state', 'off'));
     expect(engine.directory({'cmd': 'status'}), containsPair('count', 0));
     expect(engine.directory({'cmd': 'lookup', 'ids': [1234567]}), containsPair('stations', isEmpty));
   }, skip: skip);

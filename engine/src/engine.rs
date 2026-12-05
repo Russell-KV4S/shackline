@@ -10,14 +10,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use shackline_codec::{Decoder, Encoder};
-use shackline_core::call::Calls;
+use shackline_core::call::{Calls, Phase};
 use shackline_core::client::{self, Config, Event, Stats};
 use shackline_core::text::{Note, Texts};
 use shackline_core::transmit::Transmitter;
 use shackline_core::voice::Receiver;
 
 use crate::station::{Command, Sinks, Station, Status, Talk};
-use crate::{audio, record, replay, say, set_log_sink, store};
+use crate::{audio, cast, record, replay, say, set_log_sink, store};
 
 /// Why nothing connects before the codec is built.
 pub const NO_VOICE: &str = "voice is not set up yet";
@@ -157,6 +157,7 @@ struct End(Arc<Mutex<Shared>>);
 impl Drop for End {
     fn drop(&mut self) {
         replay::on_air(false);
+        cast::on_air(false, false);
         let mut s = lock(&self.0);
         s.link = Link::Stopped;
         s.status = Status::default();
@@ -203,6 +204,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
     };
     let player = options.play.then(audio::Player::open).and_then(|p| match p {
         Ok(p) => {
+            p.obey_mute();
             say(format!("playing on {}", p.description));
             Some(p)
         }
@@ -230,6 +232,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
     say(format!("connecting to {} as {}", config.server, config.login_name()));
     let mut remember = options.remember;
     let mut was_live = false;
+    let mut was_open = (false, false);
     client::run(&config, stop, &mut Stats::default(), &mut say, &mut |event, out| {
         let link = match event {
             Event::Connected => {
@@ -250,6 +253,11 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         let live = status.transmitting && !status.muted;
         if live != std::mem::replace(&mut was_live, live) {
             replay::on_air(live);
+        }
+        // Nor may a cast device be.
+        let open = (live, status.call.duplex && status.call.phase == Phase::Connected);
+        if open != std::mem::replace(&mut was_open, open) {
+            cast::on_air(open.0, open.1);
         }
         let mut s = lock(shared);
         s.status = status;

@@ -58,10 +58,19 @@ class _ShacklineAppState extends State<ShacklineApp> {
   @override
   Widget build(BuildContext context) {
     final session = widget.session;
+    if (session == null) return _app(systemTheme);
+    return ValueListenableBuilder(valueListenable: session.theme, builder: (context, theme, _) => _app(theme));
+  }
+
+  /// Following the system, Material picks between the two as the computer changes.
+  Widget _app(String theme) {
+    final session = widget.session;
+    final chosen = palettes[theme]?.$2;
     return MaterialApp(
       title: 'Shackline',
       debugShowCheckedModeBanner: false,
-      theme: consoleTheme(),
+      theme: consoleTheme(chosen ?? lightPalette),
+      darkTheme: consoleTheme(chosen ?? darkPalette),
       home: session == null
           ? Scaffold(
               body: Padding(

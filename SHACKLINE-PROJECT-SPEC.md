@@ -24,6 +24,9 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Release zip without the codec (section 8) | yes; 0.1.0 published 4 December | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | yes: the owner reports it tested, 4 December; no output captured |
 | Optional ESSID suffix at login (section 3) | yes, from release 0.1.1 (5 December) | yes, against the stand-in server | **no** |
+| Mute button for received audio (section 9) | yes, from release 0.1.2 (5 December) | yes: screens, engine interface and a test of the muted output samples; **not listened to** | not applicable; **not tried** |
+| Casting received audio to a Google Cast device (section 7d) | yes, from release 0.1.2 (5 December) | yes, against a stand-in device on this computer. Searching found nine real devices on the owner's network | not applicable. **Not yet played on a real device** |
+| Colour themes, following the system by default (section 11) | yes, from release 0.1.2 (5 December) | yes: screen tests, contrast checked, screenshots of each theme from the test renderer; **not looked at in the real window** | not applicable |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -188,6 +191,21 @@ Modelled on the replay in the owner's NodeX app. The owner reports it tested on 
 - Screen: a replay button on the top bar (and on the login screen), with a dot while something received has not been replayed; "Last received" with one button; All / Received / Sent; per recording play, show the file, delete; select to combine or delete; **Clear** asks first.
 - Code: `engine/src/library.rs`, `engine/src/replay.rs`, `app/lib/recordings.dart`. The files hold other people's voices: never commit them.
 
+## 7d. Casting
+
+Modelled on the casting in the owner's NodeX app, its zero-registration mode. NodeX's had not been tried on a real device when this was written.
+
+- Received voice is also played on a Google Cast device (TV, Chromecast, speaker or group) on the local network, by way of Google's own Default Media Receiver (`CC1AD845`). Nothing is registered with Google, and nothing extra goes to the radio network.
+- The device is found by mDNS (`_googlecast._tcp`), only when the cast list is opened or **Search again** is pressed, or is given by IP address. Only private and link-local IPv4 addresses are accepted.
+- Control is CASTV2 over TLS to the device's port 8009. **Its certificate is self-made and is not checked** (the handshake signature is). The owner accepted this on 5 December. No password or ID goes over it.
+- The audio is an endless 8 kHz WAV over plain HTTP from this computer, on a random port, under a random path, answering only the device's address, and only while casting. Others on the network could see it pass. Windows Firewall may ask on first use; without permission the device cannot fetch it, and the session ends with that explanation.
+- The title card shows "Shackline" and the callsign, if one is set.
+- Sound on this computer is off while the device plays, unless **Also play on this computer** is on. A full duplex call is heard here too.
+- The device's player (not its volume) is muted while our microphone is open, and while **Sound off** is chosen. The device runs some seconds behind (not yet measured), so what it was about to say is lost then.
+- Not cast: replays, the incoming call ring, the message alert, what we send.
+- Casting carries on over a new login (talkgroup change) and ends on disconnecting, closing, a failed connection, another app taking the device, or 20 s without an answer from it.
+- Code: `engine/src/cast/`, `app/lib/cast.dart`.
+
 ## 8. The codec and releases
 
 Shackline holds none of ETSI's code, as source or compiled (since 4 December 2026). It is built on each user's computer and loaded while the program runs.
@@ -224,11 +242,12 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 88 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 89 checks of the app's C interface against the stand-in server |
 | `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
+| `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 31 checks of the screens against a stand-in engine; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 38 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
@@ -261,14 +280,15 @@ The voice test needs the reference programs and encoded speech made by `codec-te
 
 ### Engine interface
 
-The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice`, `tx_update` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
+The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice`, `tx_update`, `tx_cast` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
 
-- Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`).
+- Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`), and `mute` (`on`), which works connected or not.
 - `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
 - `tx_update`: `{"cmd": "status" | "check" | "auto" (on) | "download" | "restart"}` gives `version`, `busy` (`checking`, `downloading`), `problem`, `newer` (`version`, `page`), `checked`, `ready`, `installable`, `auto`. After `restart` succeeds the interface must end the program.
+- `tx_cast`: `{"cmd": "status" | "search" | "start" (address, port, name) | "stop" | "here" (on)}` gives `searching`, `devices` (`name`, `model`, `address`, `port`), `state` (`off`, `connecting`, `casting`), `device`, `here`, `problem`.
 - `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
 - `tx_start` takes `id`, `essid` (0 for none), `password`, `groups`, `talk` and `remember`; `tx_load` gives them back as saved.
-- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once).
+- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`).
 - `tx_recordings`: `{"cmd": "list" | "status" | "play" (id) | "stop" | "delete" (ids) | "clear" | "combine" (ids, title) | "reveal" (id)}`. Replies give `revision`, `playing` (`id`, `at`, `of`) and `problem`; `list` adds `clips`, `on`, `most`, `folder`. `tx_poll` also gives `recordings`, the revision. Showing a file is only tried on Windows.
 - `tx_directory` works the callsign list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text)}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
 
@@ -288,6 +308,8 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 
 - One connection at a time. Individual calls are always allowed.
 - Talk button and space bar (not while typing): held, or with "Hold to talk" off, pressed to start and again to stop. Neither answers a call. In full duplex a press mutes or unmutes. Losing the window's focus or opening the settings releases it. The 60 s transmit time-out applies. A latched press is let go if the engine ends the transmission, or has not begun it after ten polls (about 1 s).
+- The button beside the talk bar (**Sound on** / **Sound off**, amber when off) mutes received voice at once. Recording carries on; replays, the incoming-call ring and the message alert are not muted. It lasts over new logins while the program runs and is not saved. It is not the microphone mute of a full duplex call.
+- Colour themes (`app/lib/themes.dart`), chosen under **Settings > Appearance**. The default, Follow system, is Shackline's light or dark as the computer is set, and changes with it. Also Light, Dark, Solarized Light and Dark, Catppuccin Latte and Mocha, Dracula, Nord, Gruvbox and Tokyo Night, with shades moved where the originals are faint; `test/theme_test.dart` holds text to a contrast of 4.5. The window's own title bar goes by the computer's setting, not the theme.
 - "Last heard" is built by the app from the polled state: at most 200 entries, kept until the program closes or the ID changes.
 - Changing the set of talkgroups logs in again (leaving a group without that has not been checked against the protocol).
 - Settings are in `%APPDATA%\Shackline\settings.json`. The password is saved only on request, in Windows Credential Manager, and only after the server has accepted it. Settings and a password saved under the old name "TetraX" are carried over (settings checked; moving the password not tested).

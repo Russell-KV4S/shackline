@@ -17,7 +17,7 @@ class UpdateNotice extends StatelessWidget {
     return Container(
       key: const Key('update-notice'),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(color: Palette.blueWash, border: Border.all(color: Palette.blue), borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(color: context.colours.accentWash, border: Border.all(color: context.colours.accent), borderRadius: BorderRadius.circular(4)),
       child: UpdateOffer(session),
     );
   }
@@ -57,16 +57,16 @@ class UpdateOffer extends StatelessWidget {
             SelectableText(text, style: const TextStyle(fontWeight: FontWeight.w600)),
             if (u.installable && u.ready)
               FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: Palette.blue, disabledBackgroundColor: Palette.rule, disabledForegroundColor: Palette.soft),
+                style: FilledButton.styleFrom(backgroundColor: context.colours.accent, disabledBackgroundColor: context.colours.rule, disabledForegroundColor: context.colours.soft),
                 onPressed: session.engaged ? null : session.restartToUpdate,
                 child: const Text('Restart to finish'),
               )
             else if (u.installable && !downloading)
-              FilledButton(style: FilledButton.styleFrom(backgroundColor: Palette.blue), onPressed: session.downloadUpdate, child: const Text('Update')),
+              FilledButton(style: FilledButton.styleFrom(backgroundColor: context.colours.accent), onPressed: session.downloadUpdate, child: const Text('Update')),
           ],
         ),
-        if (downloading) const LinearProgressIndicator(color: Palette.blue, backgroundColor: Palette.rule),
-        if (u.problem != null) Text('That did not work: ${u.problem}', style: const TextStyle(color: Palette.red)),
+        if (downloading) LinearProgressIndicator(color: context.colours.accent, backgroundColor: context.colours.rule),
+        if (u.problem != null) Text('That did not work: ${u.problem}', style: TextStyle(color: context.colours.red)),
       ],
     );
   }

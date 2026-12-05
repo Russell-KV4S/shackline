@@ -22,6 +22,16 @@ Updates
   is one. It is only installed when you press Update, and only if it carries the
   author's signature. Settings can turn the looking off.
 
+The "Sound on" button beside the talk bar mutes what you receive.
+
+Settings > Appearance picks a colour theme. As installed it follows the computer's
+light or dark setting.
+
+Casting
+  The cast button on the top bar plays what you receive on a Google TV, Chromecast
+  or Nest speaker on your network, a few seconds behind. If Windows asks, allow
+  Shackline on private networks. The audio crosses your network unencrypted.
+
 What you hear and what you send is recorded in Shackline-recordings in your user
 folder (the newest 50). Settings can change that or turn it off.
 

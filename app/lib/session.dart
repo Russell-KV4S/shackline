@@ -226,6 +226,51 @@ class Updates {
   Updates failed(String why) => Updates(version: version, newer: newer, page: page, problem: why, checked: checked, ready: ready, installable: installable, auto: auto);
 }
 
+/// A device that received audio can be cast to.
+class CastDevice {
+  const CastDevice(this.name, this.model, this.address, this.port);
+
+  factory CastDevice.from(Json j) => CastDevice(j['name'] as String, j['model'] as String? ?? '', j['address'] as String, j['port'] as int);
+
+  final String name;
+  final String model;
+  final String address;
+  final int port;
+}
+
+/// How casting stands.
+class CastStatus {
+  const CastStatus({this.searching = false, this.devices = const [], this.state = 'off', this.device, this.here = false, this.problem});
+
+  factory CastStatus.from(Json j) => CastStatus(
+        searching: j['searching'] == true,
+        devices: [for (final d in j['devices'] as List? ?? const []) CastDevice.from(d as Json)],
+        state: j['state'] as String? ?? 'off',
+        device: j['device'] as String?,
+        here: j['here'] == true,
+        problem: j['problem'] as String?,
+      );
+
+  final bool searching;
+  final List<CastDevice> devices;
+
+  /// `off`, `connecting` or `casting`.
+  final String state;
+
+  /// The device being cast to.
+  final String? device;
+
+  /// Also play on this computer while casting.
+  final bool here;
+
+  /// Why the last search or session failed.
+  final String? problem;
+
+  bool get active => state != 'off';
+
+  CastStatus failed(String why) => CastStatus(searching: searching, devices: devices, state: state, device: device, here: here, problem: why);
+}
+
 class Session extends ChangeNotifier {
   Session(this.backend, {this.clock = DateTime.now, this.quit = _end}) {
     try {
@@ -240,6 +285,8 @@ class Session extends ChangeNotifier {
       callsign = saved['callsign'] as String? ?? '';
       menuOpen = saved['hide_menu'] != true;
       messagesOpen = saved['messages'] == true;
+      final chosen = saved['theme'] as String? ?? '';
+      if (chosen.isNotEmpty) theme.value = chosen;
     } catch (e) {
       error = 'Cannot read the settings: $e';
     }
@@ -258,6 +305,7 @@ class Session extends ChangeNotifier {
   static const _listEvery = Duration(milliseconds: 500);
   static const _voiceEvery = Duration(milliseconds: 300);
   static const _updateEvery = Duration(milliseconds: 500);
+  static const _castEvery = Duration(milliseconds: 500);
   static const _replayEvery = Duration(milliseconds: 100);
   static const _ringEvery = Duration(seconds: 3);
   static const _logLength = 500;
@@ -291,6 +339,10 @@ class Session extends ChangeNotifier {
   /// Shown beside the DMR ID.
   String callsign = '';
 
+  /// The colour theme's name, or "system" to follow the computer. Apart from
+  /// the rest, so that only a change of theme redraws the whole app.
+  final theme = ValueNotifier('system');
+
   /// The side menu and the message panel, as the user left them.
   bool menuOpen = true;
   bool messagesOpen = false;
@@ -311,6 +363,9 @@ class Session extends ChangeNotifier {
   Updates updates = const Updates();
   Timer? _updateTimer;
   Timer? _dailyTimer;
+
+  CastStatus cast = const CastStatus();
+  Timer? _castTimer;
   int _revision = 0;
   final Map<int, Person?> _people = {};
   Timer? _listTimer;
@@ -343,6 +398,9 @@ class Session extends ChangeNotifier {
   Heard? heard;
   CallState call = const CallState();
   final List<String> log = [];
+
+  /// Received audio is muted. Not saved: the program always starts with sound.
+  bool silenced = false;
 
   /// The talk button is down: held, or latched.
   bool held = false;
@@ -560,6 +618,40 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Looks for Cast devices on the local network.
+  void searchCast() => _askCast({'cmd': 'search'});
+
+  /// Plays what is received on a device too. It sends nothing to the radio network.
+  void startCast(String address, {int? port, String name = ''}) => _askCast({'cmd': 'start', 'address': address, 'port': port, 'name': name});
+
+  void stopCast() => _askCast({'cmd': 'stop'});
+
+  void setCastHere(bool on) => _askCast({'cmd': 'here', 'on': on});
+
+  /// Asks about casting, and keeps asking while there is anything to follow.
+  void _askCast(Json request) {
+    Json reply;
+    try {
+      reply = backend.cast(request);
+    } catch (e) {
+      reply = {'error': '$e'};
+    }
+    final refused = reply['error'] as String?;
+    if (refused != null) {
+      log.add(refused);
+      cast = cast.failed(refused);
+    } else {
+      cast = CastStatus.from(reply);
+    }
+    if (cast.active || cast.searching) {
+      _castTimer ??= Timer.periodic(_castEvery, (_) => _askCast({'cmd': 'status'}));
+    } else {
+      _castTimer?.cancel();
+      _castTimer = null;
+    }
+    notifyListeners();
+  }
+
   /// Looks for a newer release now.
   void checkForUpdate() => _askUpdate({'cmd': 'check'});
 
@@ -648,6 +740,11 @@ class Session extends ChangeNotifier {
     callsign = value;
     _prefer({'callsign': value});
     return true;
+  }
+
+  void setTheme(String name) {
+    theme.value = name;
+    _prefer({'theme': name});
   }
 
   void setMenuOpen(bool value) {
@@ -739,6 +836,12 @@ class Session extends ChangeNotifier {
 
   /// Mute and unmute, in full duplex.
   void toggleMute() => _send({'cmd': 'talk'});
+  /// Mutes or unmutes what is received. It sends nothing.
+  void toggleSound() {
+    if (_guard(() => backend.command({'cmd': 'mute', 'on': !silenced})) != null) silenced = !silenced;
+    notifyListeners();
+  }
+
   void dial(int peer, {bool duplex = false}) => _send({'cmd': 'call', 'id': peer, 'duplex': duplex});
   void answer() => _send({'cmd': 'answer'});
   void hangUp() => _send({'cmd': 'hangup'});
@@ -762,6 +865,8 @@ class Session extends ChangeNotifier {
     _updateTimer = null;
     _dailyTimer?.cancel();
     _dailyTimer = null;
+    _castTimer?.cancel();
+    _castTimer = null;
     _timer?.cancel();
     _timer = null;
     _ring?.cancel();
@@ -886,5 +991,7 @@ class Session extends ChangeNotifier {
     _timer = null;
     open = false;
     _clear();
+    // Nothing more will be received to cast.
+    if (cast.active) _askCast({'cmd': 'stop'});
   }
 }

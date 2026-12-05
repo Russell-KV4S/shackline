@@ -26,7 +26,7 @@ class SettingsButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IconButton(
         icon: const Icon(Icons.settings_outlined, size: 20),
-        color: Palette.page,
+        color: context.colours.onBar,
         tooltip: 'Settings',
         onPressed: () => openSettings(context, session),
       );
@@ -78,7 +78,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: TopBar(
-        leading: IconButton(icon: const Icon(Icons.arrow_back), color: Palette.page, tooltip: 'Back', onPressed: () => Navigator.pop(context)),
+        leading: IconButton(icon: const Icon(Icons.arrow_back), color: context.colours.onBar, tooltip: 'Back', onPressed: () => Navigator.pop(context)),
       ),
       body: ListenableBuilder(
         listenable: session,
@@ -95,13 +95,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   const Text('Settings', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                   _section('Login', _login()),
                   _section('Talk button', _talkButton()),
+                  _section('Appearance', _appearance()),
                   _section('Recordings', _recordings()),
                   _section('Callsigns', _callsigns()),
                   _section('Updates', _updates()),
-                  _section('About', const [
+                  _section('About', [
                     Text('Shackline is an independent program that works with FreeSTAR TetraX. It is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack.'),
                     Text('Names and callsigns come from the RadioID.net list of registered users.'),
-                    Text("Its own code is licensed GPL-3.0. Speech uses ETSI's TETRA codec, which is not part of Shackline: it is built on this computer.", style: TextStyle(color: Palette.soft, fontSize: 13)),
+                    Text("Its own code is licensed GPL-3.0. Speech uses ETSI's TETRA codec, which is not part of Shackline: it is built on this computer.", style: TextStyle(color: context.colours.soft, fontSize: 13)),
                   ]),
                 ],
               ),
@@ -118,8 +119,8 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
           Material(
-            color: Palette.page,
-            shape: RoundedRectangleBorder(side: const BorderSide(color: Palette.rule), borderRadius: BorderRadius.circular(4)),
+            color: context.colours.page,
+            shape: RoundedRectangleBorder(side: BorderSide(color: context.colours.rule), borderRadius: BorderRadius.circular(4)),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: children),
@@ -131,7 +132,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _fact(String name, String value) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 110, child: Text(name, style: const TextStyle(color: Palette.soft))),
+          SizedBox(width: 110, child: Text(name, style: TextStyle(color: context.colours.soft))),
           Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w600))),
         ],
       );
@@ -152,7 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('settings-callsign'),
         controller: _callsign,
         style: mono.copyWith(fontSize: 16),
-        decoration: boxed('Callsign', helper: 'Shown beside your ID; if empty, the one listed for it. Not sent to the network.'),
+        decoration: boxed(context, 'Callsign', helper: 'Shown beside your ID; if empty, the one listed for it. Not sent to the network.'),
         textCapitalization: TextCapitalization.characters,
         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')), LengthLimitingTextInputFormatter(12)],
         onChanged: session.setCallsign,
@@ -170,7 +171,7 @@ class _SettingsPageState extends State<SettingsPage> {
               },
               child: const Text('Change login details'),
             ),
-            const Text('Disconnects first', style: TextStyle(color: Palette.soft, fontSize: 12)),
+            Text('Disconnects first', style: TextStyle(color: context.colours.soft, fontSize: 12)),
           ],
         ),
       if (session.remember && session.hasPassword)
@@ -179,6 +180,83 @@ class _SettingsPageState extends State<SettingsPage> {
           child: TextButton(style: TextButton.styleFrom(padding: EdgeInsets.zero), onPressed: session.forgetPassword, child: const Text('Forget the saved password')),
         ),
     ];
+  }
+
+  List<Widget> _appearance() {
+    final chosen = palettes.containsKey(session.theme.value) ? session.theme.value : systemTheme;
+    return [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          _theme(systemTheme, 'Follow system', const [lightPalette, darkPalette], chosen),
+          for (final MapEntry(:key, value: (name, palette)) in palettes.entries) _theme(key, name, [palette], chosen),
+        ],
+      ),
+      Text(
+        chosen == systemTheme ? 'Light or dark, as this computer is set.' : 'Choose Follow system to go with this computer again.',
+        style: TextStyle(color: context.colours.soft, fontSize: 12),
+      ),
+    ];
+  }
+
+  /// A theme to pick, shown in its own colours: both of them for following the system.
+  Widget _theme(String id, String name, List<Palette> shown, String chosen) {
+    final on = id == chosen;
+    final p = context.colours;
+    return Semantics(
+      button: true,
+      selected: on,
+      child: Material(
+        color: on ? p.accentWash : p.page,
+        shape: RoundedRectangleBorder(side: BorderSide(color: on ? p.accent : p.edge, width: on ? 2 : 1), borderRadius: BorderRadius.circular(4)),
+        child: InkWell(
+          key: Key('theme-$id'),
+          onTap: () => session.setTheme(id),
+          child: SizedBox(
+            width: 150,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 6,
+                children: [
+                  ExcludeSemantics(child: SizedBox(height: 34, child: Row(children: [for (final s in shown) Expanded(child: _swatch(s))]))),
+                  Row(
+                    spacing: 4,
+                    children: [
+                      Expanded(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600))),
+                      if (on) Icon(Icons.check, size: 14, color: p.accent),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The app in miniature: the top bar, then text, a chosen thing and a button.
+  static Widget _swatch(Palette p) {
+    Widget mark(Color colour, double width) => Container(width: width, height: 5, color: colour);
+    return DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(border: Border.all(color: p.edge)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(height: 9, color: p.bar),
+          Expanded(
+            child: ColoredBox(
+              color: p.page,
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [mark(p.text, 14), mark(p.accent, 10), mark(p.strong, 14)]),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Fewer means deleting at once, so that is asked first.
@@ -209,7 +287,7 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('saving'),
         contentPadding: EdgeInsets.zero,
         title: const Text('Save what I hear and send', style: TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: const Text('So you can replay it. Kept on this computer only.', style: TextStyle(color: Palette.soft, fontSize: 12)),
+        subtitle: Text('So you can replay it. Kept on this computer only.', style: TextStyle(color: context.colours.soft, fontSize: 12)),
         value: session.saving,
         onChanged: session.setSaving,
       ),
@@ -228,7 +306,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
       Text('Now ${session.recordings.length}, using ${sizeText(bytes)}.', style: const TextStyle(fontWeight: FontWeight.w600)),
-      if (session.recordingsFolder.isNotEmpty) SelectableText(session.recordingsFolder, style: mono.copyWith(fontSize: 12, color: Palette.soft)),
+      if (session.recordingsFolder.isNotEmpty) SelectableText(session.recordingsFolder, style: mono.copyWith(fontSize: 12, color: context.colours.soft)),
       Align(
         alignment: Alignment.centerLeft,
         child: OutlinedButton(onPressed: () => openRecordings(context, session), child: const Text('Open recordings')),
@@ -256,7 +334,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return [
       const Text('Shows who each DMR ID belongs to, using the RadioID.net list. The whole list is kept on this computer, so the IDs you hear are not sent to anyone.'),
       Text(standing, style: const TextStyle(fontWeight: FontWeight.w600)),
-      if (list.problem != null) Text('Last attempt failed: ${list.problem}', style: const TextStyle(color: Palette.red)),
+      if (list.problem != null) Text('Last attempt failed: ${list.problem}', style: TextStyle(color: context.colours.red)),
       Align(
         alignment: Alignment.centerLeft,
         child: OutlinedButton(onPressed: busy ? null : session.updateList, child: const Text('Update now')),
@@ -265,16 +343,16 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('list-auto'),
         contentPadding: EdgeInsets.zero,
         title: const Text('Update by itself', style: TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: const Text('When Shackline starts, if the list is over a week old', style: TextStyle(color: Palette.soft, fontSize: 12)),
+        subtitle: Text('When Shackline starts, if the list is over a week old', style: TextStyle(color: context.colours.soft, fontSize: 12)),
         value: list.auto,
         onChanged: session.setListAuto,
       ),
-      const Text('If the download fails, get user.csv from radioid.net in your web browser and import it here.', style: TextStyle(color: Palette.soft, fontSize: 13)),
+      Text('If the download fails, get user.csv from radioid.net in your web browser and import it here.', style: TextStyle(color: context.colours.soft, fontSize: 13)),
       TextField(
         key: const Key('list-file'),
         controller: _file,
         style: mono.copyWith(fontSize: 13),
-        decoration: boxed('File to import'),
+        decoration: boxed(context, 'File to import'),
       ),
       Align(
         alignment: Alignment.centerLeft,
@@ -294,7 +372,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _fact('Version', u.version),
       if (standing != null) Text(standing),
       if (u.newer != null) UpdateOffer(session),
-      if (u.newer == null && u.problem != null) Text('Last attempt failed: ${u.problem}', style: const TextStyle(color: Palette.red)),
+      if (u.newer == null && u.problem != null) Text('Last attempt failed: ${u.problem}', style: TextStyle(color: context.colours.red)),
       Align(
         alignment: Alignment.centerLeft,
         child: OutlinedButton(onPressed: u.busy == null ? session.checkForUpdate : null, child: const Text('Check now')),
@@ -303,7 +381,7 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const Key('update-auto'),
         contentPadding: EdgeInsets.zero,
         title: const Text('Look for updates by itself', style: TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: const Text('Asks GitHub when Shackline starts and once a day. Nothing is installed until you press Update.', style: TextStyle(color: Palette.soft, fontSize: 12)),
+        subtitle: Text('Asks GitHub when Shackline starts and once a day. Nothing is installed until you press Update.', style: TextStyle(color: context.colours.soft, fontSize: 12)),
         value: u.auto,
         onChanged: session.setUpdateAuto,
       ),
@@ -324,7 +402,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _meaning(String name, String text, bool chosen) => Container(
         padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(color: chosen ? Palette.blueWash : Palette.side, borderRadius: BorderRadius.circular(3)),
+        decoration: BoxDecoration(color: chosen ? context.colours.accentWash : context.colours.side, borderRadius: BorderRadius.circular(3)),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -66,10 +66,10 @@ class MessagePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Palette.side,
+      color: context.colours.side,
       child: DecoratedBox(
         position: DecorationPosition.foreground,
-        decoration: const BoxDecoration(border: Border(left: BorderSide(color: Palette.rule))),
+        decoration: BoxDecoration(border: Border(left: BorderSide(color: context.colours.rule))),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -82,24 +82,24 @@ class MessagePanel extends StatelessWidget {
                 ],
               ),
             ),
-            const Divider(height: 1, color: Palette.rule),
-            Expanded(child: _list()),
-            const Divider(height: 1, color: Palette.edge),
-            ListenableBuilder(listenable: Listenable.merge([compose, compose.to, compose.text]), builder: (context, _) => _writer()),
+            Divider(height: 1, color: context.colours.rule),
+            Expanded(child: _list(context)),
+            Divider(height: 1, color: context.colours.edge),
+            ListenableBuilder(listenable: Listenable.merge([compose, compose.to, compose.text]), builder: (context, _) => _writer(context)),
           ],
         ),
       ),
     );
   }
 
-  Widget _list() {
+  Widget _list(BuildContext context) {
     final texts = session.texts;
     if (texts.isEmpty) {
-      return const Padding(
+      return Padding(
         padding: EdgeInsets.all(16),
         child: Align(
           alignment: Alignment.topLeft,
-          child: Text('No messages yet. They show here and are kept until you close Shackline.', style: TextStyle(color: Palette.soft)),
+          child: Text('No messages yet. They show here and are kept until you close Shackline.', style: TextStyle(color: context.colours.soft)),
         ),
       );
     }
@@ -108,14 +108,14 @@ class MessagePanel extends StatelessWidget {
         reverse: true,
         padding: const EdgeInsets.all(10),
         itemCount: texts.length,
-        itemBuilder: (context, i) => _entry(texts[texts.length - 1 - i]),
+        itemBuilder: (context, i) => _entry(context, texts[texts.length - 1 - i]),
       ),
     );
   }
 
   static String _time(DateTime t) => '${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'.padLeft(2, '0')}';
 
-  Widget _entry(TextMessage m) {
+  Widget _entry(BuildContext context, TextMessage m) {
     final station = m.mine && m.group ? null : session.who(m.other);
     final other = m.mine && m.group ? 'TG ${m.other}' : (m.other == 0 ? 'Unknown' : session.label(m.other));
     final who = m.mine ? 'You to $other' : '$other${m.group ? ' on TG ${m.to}' : ''}';
@@ -129,7 +129,7 @@ class MessagePanel extends StatelessWidget {
     return Container(
       margin: EdgeInsets.only(bottom: 8, left: m.mine ? 24 : 0, right: m.mine ? 0 : 24),
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-      decoration: BoxDecoration(color: m.mine ? Palette.blueWash : Palette.page, border: Border.all(color: Palette.rule), borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(color: m.mine ? context.colours.accentWash : context.colours.page, border: Border.all(color: context.colours.rule), borderRadius: BorderRadius.circular(4)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 3,
@@ -137,20 +137,20 @@ class MessagePanel extends StatelessWidget {
           Row(
             children: [
               Expanded(child: Text(who, style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
-              Text(_time(m.time), style: mono.copyWith(fontSize: 12, color: Palette.soft)),
+              Text(_time(m.time), style: mono.copyWith(fontSize: 12, color: context.colours.soft)),
             ],
           ),
-          if (station != null) Text(identity(station)!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Palette.soft)),
+          if (station != null) Text(identity(station)!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: context.colours.soft)),
           m.text == null
-              ? const Text('In a form Shackline cannot read. The log shows its contents.', style: TextStyle(color: Palette.soft, fontStyle: FontStyle.italic))
+              ? Text('In a form Shackline cannot read. The log shows its contents.', style: TextStyle(color: context.colours.soft, fontStyle: FontStyle.italic))
               : Text(m.text!),
-          if (state != null) Text(state, style: TextStyle(fontSize: 12, color: m.state == TextState.failed ? Palette.red : Palette.soft)),
+          if (state != null) Text(state, style: TextStyle(fontSize: 12, color: m.state == TextState.failed ? context.colours.red : context.colours.soft)),
           if (!m.mine && m.other != 0)
             Align(
               alignment: Alignment.centerRight,
               child: InkWell(
                 onTap: () => compose.address(m.group ? m.to : m.other, group: m.group),
-                child: const Padding(padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text('Reply', style: TextStyle(color: Palette.blue, fontWeight: FontWeight.w600))),
+                child: Padding(padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2), child: Text('Reply', style: TextStyle(color: context.colours.accent, fontWeight: FontWeight.w600))),
               ),
             ),
         ],
@@ -158,14 +158,14 @@ class MessagePanel extends StatelessWidget {
     );
   }
 
-  Widget _kind(String label, bool group) {
+  Widget _kind(BuildContext context, String label, bool group) {
     final on = compose.group == group;
     return Expanded(
       child: OutlinedButton(
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(64, 34),
-          backgroundColor: on ? Palette.text : Palette.page,
-          foregroundColor: on ? Palette.page : Palette.text,
+          backgroundColor: on ? context.colours.strong : context.colours.page,
+          foregroundColor: on ? context.colours.onStrong : context.colours.text,
         ),
         onPressed: () => compose.setGroup(group),
         child: Semantics(selected: on, child: Text(label)),
@@ -173,20 +173,20 @@ class MessagePanel extends StatelessWidget {
     );
   }
 
-  Widget _writer() {
+  Widget _writer(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          Row(spacing: 6, children: [_kind('Station', false), _kind('Talkgroup', true)]),
+          Row(spacing: 6, children: [_kind(context, 'Station', false), _kind(context, 'Talkgroup', true)]),
           if (compose.group)
             TextField(
               key: const Key('text-to'),
               controller: compose.to,
               style: mono.copyWith(fontSize: 15),
-              decoration: boxed('To talkgroup'),
+              decoration: boxed(context, 'To talkgroup'),
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
               onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
@@ -196,14 +196,14 @@ class MessagePanel extends StatelessWidget {
           TextField(
             key: const Key('text'),
             controller: compose.text,
-            decoration: boxed('Message', helper: session.online ? 'Enter sends' : 'Not connected'),
+            decoration: boxed(context, 'Message', helper: session.online ? 'Enter sends' : 'Not connected'),
             textInputAction: TextInputAction.send,
             inputFormatters: [LengthLimitingTextInputFormatter(Session.longestText)],
             onSubmitted: (_) => _send(),
             onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Palette.text),
+            style: FilledButton.styleFrom(backgroundColor: context.colours.strong, foregroundColor: context.colours.onStrong),
             onPressed: _ready ? _send : null,
             child: const Text('Send message'),
           ),

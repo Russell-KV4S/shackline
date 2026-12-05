@@ -137,6 +137,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("starts with empty settings", first["id"] == 0 and first["groups"] == [] and not first["has_password"])
     check("reports stopped before connecting", e.poll()["link"] == "stopped" and not e.last["running"])
     check("refuses a command while not connected", "error" in e.command("press"))
+    check("mutes and unmutes while not connected", e.command("mute", on=True).get("ok") and e.command("mute", on=False).get("ok"))
     request = {"id": US, "password": mock.PASSWORD, "groups": [91, 92], "talk": 91,
                "server": url, "silent": True, "send": wav}
     check("refuses a bad ID", "7 digits" in e.call("tx_start", {**request, "id": 12}).get("error", ""))

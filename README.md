@@ -24,6 +24,9 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Callsigns and names for DMR IDs (RadioID.net list) | In use |
 | Optional ESSID (two-digit suffix) at login | Built; **not yet tried on TetraX** |
 | Updates from GitHub releases | Built; tried on one computer |
+| Mute button for received audio | Built |
+| Colour themes, following the computer by default | Built |
+| Casting received audio to a Google TV, Chromecast or Nest speaker | Built; **not yet played on a real device** |
 | Echo cancellation | None: wear a headset in full duplex |
 | Android, Linux, macOS, iOS | Not started |
 
@@ -50,12 +53,15 @@ To make a zip to hand to others (built apart, without the codec):
 The program is built to `.shackline\app-build\build\windows\x64\runner\Release\shackline_app.exe` in your user folder.
 
 1. The first time, press **Set up voice**. Then enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on. The **ESSID** box is optional and normally left empty: a number in it is added to your login name only, and calls still use your 7-digit ID. If the login is refused with it, clear it.
-2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop.
+2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop. The **Sound on** button beside the bar mutes what you receive; calls are still recorded.
 3. The menu button shows or hides talkgroups and the dialler. The speech-bubble button shows or hides messages.
 4. To call a station, type its ID or callsign and press **Call** or **Full duplex call**.
 5. Stations show by callsign once the [RadioID.net](https://radioid.net) list is on your computer. Shackline fetches it when it starts and again when it is over a week old; **Settings > Callsigns** can turn that off, fetch it now, or import a `user.csv` you downloaded yourself.
 
 6. The replay button on the top bar opens your recordings. **What you hear and what you send is saved by default** in `Shackline-recordings` in your user folder, the newest 50; **Settings > Recordings** changes the number or turns saving off. Replaying never transmits.
+
+7. **Settings > Appearance** picks a colour theme: Follow system (the default, light or dark as the computer is set), Light, Dark, Solarized Light and Dark, Catppuccin Latte and Mocha, Dracula, Nord, Gruvbox or Tokyo Night.
+8. The cast button on the top bar plays what you receive on a Google TV, Chromecast or Nest speaker on your network, a few seconds behind. If Windows asks, allow Shackline on private networks. A Cast device's certificate cannot be checked, and the audio crosses your network unencrypted.
 
 The password is saved only if you ask, in Windows Credential Manager. Other settings are in `%APPDATA%\Shackline\settings.json`. Use your ID on one program or radio at a time.
 
