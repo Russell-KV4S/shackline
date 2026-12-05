@@ -284,6 +284,7 @@ fn main() -> ExitCode {
         keys
     });
     let mut station = Station {
+        scan: true,
         receiver: Receiver::new(Box::new(decoder)),
         sinks: Sinks { player, recorder, mute: false },
         talk,

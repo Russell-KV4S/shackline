@@ -347,6 +347,44 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("saves the ESSID", e.call("tx_load")["essid"] == 7)
     e.call("tx_stop")
 
+    # Scanning off: of the groups joined, only the one chosen to transmit on is heard.
+    def talks(n, group):
+        c = bytes([n]) * 16
+        send(msg(2, c, struct.pack("<IIBBH", THEM, group, 0, 0, 0)))
+        for b in EXPECTED[:10]:
+            voice(c, b)
+            time.sleep(0.06)
+        return c
+
+    def hears(group):
+        return e.wait(lambda s: s["heard"] == {"group": group, "source": THEM, "private": False}, 5)
+
+    def silent():
+        time.sleep(0.3)
+        return e.poll()["heard"] is None
+
+    check("scans as installed", e.call("tx_load")["no_scan"] is False)
+    check("keeps scanning turned off", e.call("tx_prefer", {"scan": False})["ok"] and e.call("tx_load")["no_scan"] is True)
+    check("connects with it off", e.call("tx_start", {**request, "talk": 91}).get("ok") is True and e.wait(lambda s: s["link"] == "online", 30))
+    other = talks(21, 92)
+    check("does not play another group", silent())
+    ours = talks(22, 91)
+    check("plays the chosen group", hears(91))
+    send(msg(3, ours, bytes([0])))
+    check("which ends", e.wait(lambda s: s["heard"] is None))
+    other = talks(23, 92)
+    e.command("group", id=92)
+    voice(other, EXPECTED[10])
+    check("choosing the other group picks it up", hears(92))
+    e.command("group", id=91)
+    check("and leaving it drops it", e.wait(lambda s: s["heard"] is None, 2))
+    check("scanning can be turned on without reconnecting", e.call("tx_prefer", {"scan": True})["ok"])
+    other = talks(24, 92)
+    check("then another group is heard", hears(92))
+    check("and turned off again while it talks", e.call("tx_prefer", {"scan": False})["ok"] and e.wait(lambda s: s["heard"] is None, 2))
+    e.call("tx_prefer", {"scan": True})
+    e.call("tx_stop")
+
     # The transmit time-out, with the shortest there is so as not to wait long.
     check("keeps a chosen time-out", e.call("tx_prefer", {"timeout": 180})["ok"] and e.call("tx_load")["timeout"] == 180)
     check("holds a time-out to 180 seconds", e.call("tx_prefer", {"timeout": 900})["ok"] and e.call("tx_load")["timeout"] == 180)

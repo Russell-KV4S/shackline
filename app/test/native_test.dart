@@ -25,6 +25,11 @@ void main() {
     expect(engine.prefer({'timeout': 180}), containsPair('ok', true));
     expect(engine.load(), containsPair('timeout', 180));
 
+    expect(engine.prefer({'scan': false}), containsPair('ok', true));
+    expect(engine.load(), containsPair('no_scan', true));
+    expect(engine.prefer({'scan': true}), containsPair('ok', true));
+    expect(engine.load(), containsPair('no_scan', false));
+
     // A theme is kept by name; following the system is kept as nothing.
     expect(engine.prefer({'theme': 'tokyo-night'}), containsPair('ok', true));
     expect(engine.load(), containsPair('theme', 'tokyo-night'));

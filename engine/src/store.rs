@@ -48,6 +48,8 @@ pub struct Settings {
     pub theme: String,
     /// The transmit time-out in seconds; zero for the usual one.
     pub timeout: u32,
+    /// The user has turned scanning off: only the group chosen to transmit on is heard.
+    pub no_scan: bool,
 }
 
 /// The transmit time-out unless another is chosen, and the range of choice.

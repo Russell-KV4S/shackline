@@ -96,6 +96,7 @@ fn start(request: &str) -> Result<Value, String> {
         record: folder,
         play: !s.silent,
         limit: settings.time_limit(),
+        scan: !settings.no_scan,
         send,
         remember: s.remember,
     })?);
@@ -171,6 +172,8 @@ struct Preferences {
     theme: Option<String>,
     /// The transmit time-out in seconds.
     timeout: Option<u32>,
+    /// Whether to listen to every joined group.
+    scan: Option<bool>,
 }
 
 fn callsign(text: &str) -> Result<String, String> {
@@ -217,11 +220,17 @@ fn prefer(request: &str) -> Result<Value, String> {
     if let Some(seconds) = p.timeout {
         settings.timeout = seconds.clamp(store::SHORTEST, store::LONGEST);
     }
+    if let Some(scan) = p.scan {
+        settings.no_scan = !scan;
+    }
     store::save(&settings).map_err(|e| e.to_string())?;
-    if p.timeout.is_some()
-        && let Some(running) = engine().as_ref()
-    {
-        running.command(Command::Limit(settings.time_limit()));
+    if let Some(running) = engine().as_ref() {
+        if p.timeout.is_some() {
+            running.command(Command::Limit(settings.time_limit()));
+        }
+        if p.scan.is_some() {
+            running.command(Command::Scan(!settings.no_scan));
+        }
     }
     if p.recordings.is_some() {
         library()?.limit(settings.most_recordings()).map_err(|e| e.to_string())?;

@@ -287,6 +287,7 @@ class Session extends ChangeNotifier {
       messagesOpen = saved['messages'] == true;
       final seconds = saved['timeout'] as int? ?? 0;
       if (seconds > 0) timeout = seconds;
+      scan = saved['no_scan'] != true;
       final chosen = saved['theme'] as String? ?? '';
       if (chosen.isNotEmpty) theme.value = chosen;
     } catch (e) {
@@ -344,6 +345,10 @@ class Session extends ChangeNotifier {
   /// The transmit time-out in seconds, and those offered.
   int timeout = 60;
   static const timeouts = [30, 60, 90, 120, 180];
+
+  /// Listen to every joined talkgroup; otherwise only to the one chosen to
+  /// transmit on.
+  bool scan = true;
 
   /// The colour theme's name, or "system" to follow the computer. Apart from
   /// the rest, so that only a change of theme redraws the whole app.
@@ -754,6 +759,12 @@ class Session extends ChangeNotifier {
   void setTimeLimit(int seconds) {
     timeout = seconds;
     _prefer({'timeout': seconds});
+  }
+
+  /// Changes what is played at once; it sends nothing.
+  void setScan(bool on) {
+    scan = on;
+    _prefer({'scan': on});
   }
 
   void setTheme(String name) {

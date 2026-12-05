@@ -23,11 +23,12 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Updating itself from GitHub releases (section 8a) | yes, from 0.1.1 | yes, against a stand-in site; and on 5 December a throwaway copy told it was 0.1.0 fetched the published 0.1.1 from GitHub, installed it and started again, with a script in place of the button presses; later that day a throwaway copy of the released 0.1.1, as published, did the same to 0.1.2, and after that a copy of the released 0.1.2 did the same to 0.1.3 | not applicable; **not tried on another computer, nor with the buttons in the real window** |
 | Release zip without the codec (section 8) | yes; 0.1.0 published 4 December | the owner tried it on this PC and reported it seemed to all work; **not tried on another computer** | the owner's report only; no output captured |
 | Recordings and replay in the app (section 7c) | yes | yes: against the stand-in server, and a silent file played on the real output | yes: the owner reports it tested, 4 December; no output captured |
-| Optional ESSID suffix at login (section 3) | yes, from release 0.1.1 (5 December) | yes, against the stand-in server | **no** |
+| Optional ESSID suffix at login (section 3) | yes, from release 0.1.1 (5 December) | yes, against the stand-in server | yes: another user reported on 5 December that login with a suffix works; no log or octets seen |
 | Mute button for received audio (section 9) | yes, from release 0.1.2 (5 December) | yes: screens, engine interface and a test of the muted output samples; **not listened to** | not applicable; **not tried** |
 | Casting received audio to a Google Cast device (section 7d) | yes, from release 0.1.2 (5 December) | yes, against a stand-in device on this computer. Searching found nine real devices on the owner's network | not applicable. **Not yet played on a real device** |
 | Colour themes, following the system by default (section 11) | yes, from release 0.1.2 (5 December) | yes: screen tests, contrast checked, screenshots of each theme from the test renderer; **not looked at in the real window** | not applicable |
 | Selectable time-out up to 180 s, with a countdown on the talk button | yes, from release 0.1.3 (5 December) | yes: against the stand-in server (stopping tried at 5 s; the 180 s figure by a unit test) and screen tests | **no** |
+| Turning scanning of talkgroups off (section 6) | yes, from release 0.1.4 (5 December) | yes: against the stand-in server and screen tests | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -56,7 +57,7 @@ Platforms: Windows x64 only so far.
 - Default `https://tetra.freestar.network` (port 443). Plain HTTP is accepted only for this computer.
 - `GET /brew/` with `User-Agent: shackline-terminal/<version>`, `X-Brew-Version: 1`, `X-Brew-Mode: Terminal`.
 - HTTP Digest. Username is the 7-digit DMR ID. TetraX's realm is `TetraX`.
-- Optional ESSID, 01 to 99 (`--essid`, or the box beside the DMR ID): added to the Digest username only, giving nine digits. The registered ISSI, calls and texts keep the 7-digit ID (a nine-digit number does not fit TETRA's 24 bits), and the password is looked up and remembered under it. Blank by default. **Not tried on TetraX.** What is known (read 5 December 2026):
+- Optional ESSID, 01 to 99 (`--essid`, or the box beside the DMR ID): added to the Digest username only, giving nine digits. The registered ISSI, calls and texts keep the 7-digit ID (a nine-digit number does not fit TETRA's 24 bits), and the password is looked up and remembered under it. Blank by default. Reported working on TetraX by another user on 5 December; not tried by the owner. What is known (read 5 December 2026):
   - FreeSTAR's [TetraX page](https://freestar.network/tetra) gives a terminal's username as the 7-digit ID, and uses ID plus suffix as the username of a base station. A TetraX contact said a terminal needs no suffix. So TetraX may refuse it from us, or treat it as something else.
   - `brew-server` (not necessarily what TetraX runs) refuses usernames over 7 digits.
   - In `brew-server`, calls and texts go by ISSI: when two terminals register the same ID, the newer one gets its individual calls and texts, whatever their login names. Both can hear talkgroups. The suffix alone is therefore not expected to let two devices share an ID for private traffic.
@@ -99,6 +100,7 @@ Sources: the [Brew specification](https://wiki.tetrapack.online/tetra/specificat
 - A voice block is 36 octets: control octet, two 137-bit speech frames packed most significant bit first, 6 padding bits. 60 ms, 480 samples at 8 kHz.
 - Control octet: top bit ignored; C1 to C5 follow (TS 100 392-3-6 clause 7.5). A frame that is stolen or marked bad is decoded as bad.
 - One call is followed at a time. A new transmission on the same group replaces the current one. Another group is ignored while the current call has had voice in the last 3 s.
+- That scanning can be turned off in the app (**Scan**, above the talkgroup list; on as installed): only the group chosen to transmit on is then played and recorded. All groups stay joined, so changing the choice or the switch applies at once, picks up a call already going on, and sends nothing. Individual calls and texts are not affected. Added because another station's reply could be lost when a different group spoke in the gap before it.
 - A call ends on idle or release, on replacement, after 15 s without voice, on disconnect, or at ten minutes. Late voice for a recently announced call reopens it.
 - The decoder is reset at the start of each call.
 - Playback: resampled to the device rate; starts after 240 ms is queued (or the call ends); never more than 3 s behind.
@@ -243,12 +245,12 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 99 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 110 checks of the app's C interface against the stand-in server |
 | `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
 | `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 41 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 43 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
@@ -289,7 +291,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - `tx_cast`: `{"cmd": "status" | "search" | "start" (address, port, name) | "stop" | "here" (on)}` gives `searching`, `devices` (`name`, `model`, `address`, `port`), `state` (`off`, `connecting`, `casting`), `device`, `here`, `problem`.
 - `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
 - `tx_start` takes `id`, `essid` (0 for none), `password`, `groups`, `talk` and `remember`; `tx_load` gives them back as saved.
-- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`), `timeout` (seconds, held to 5 to 180).
+- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`), `timeout` (seconds, held to 5 to 180), `scan` (applied at once; `tx_load` gives it back as `no_scan`).
 - `tx_recordings`: `{"cmd": "list" | "status" | "play" (id) | "stop" | "delete" (ids) | "clear" | "combine" (ids, title) | "reveal" (id)}`. Replies give `revision`, `playing` (`id`, `at`, `of`) and `problem`; `list` adds `clips`, `on`, `most`, `folder`. `tx_poll` also gives `recordings`, the revision. Showing a file is only tried on Windows.
 - `tx_directory` works the callsign list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text)}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
 

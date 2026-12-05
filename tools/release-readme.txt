@@ -22,6 +22,9 @@ Updates
   is one. It is only installed when you press Update, and only if it carries the
   author's signature. Settings can turn the looking off.
 
+With several talkgroups joined, Shackline scans them. Turn Scan off, above the
+list, to hear only the group marked Transmit.
+
 The "Sound on" button beside the talk bar mutes what you receive.
 A transmission stops by itself after 60 seconds; Settings offers 30 to 180, and
 the talk button counts down.

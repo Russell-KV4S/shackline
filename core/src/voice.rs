@@ -108,11 +108,13 @@ pub struct Receiver {
     ignored: BTreeSet<CallId>,
     /// While in an individual call: its identifier and the other station.
     private: Option<(CallId, u32)>,
+    /// With scanning off, the one group that is played.
+    only: Option<u32>,
 }
 
 impl Receiver {
     pub fn new(decoder: Box<dyn SpeechDecoder>) -> Self {
-        Receiver { decoder, current: None, known: VecDeque::new(), ignored: BTreeSet::new(), private: None }
+        Receiver { decoder, current: None, known: VecDeque::new(), ignored: BTreeSet::new(), private: None, only: None }
     }
 
     pub fn message(&mut self, message: &Message, now: Instant, out: &mut dyn FnMut(Output)) {
@@ -123,8 +125,9 @@ impl Receiver {
                 if self.known.len() > 32 {
                     self.known.pop_front();
                 }
-                // Groups are noted but not played during an individual call.
-                if self.private.is_some() {
+                // Groups are noted but not played during an individual call, nor
+                // when they are not the one being listened to.
+                if self.private.is_some() || self.only.is_some_and(|only| only != group) {
                     return;
                 }
                 match &mut self.current {
@@ -158,10 +161,13 @@ impl Receiver {
             }
             Some(_) => return,
             None => {
-                if self.current.is_none()
-                    && let Some(&(_, group, source)) = self.known.iter().find(|k| k.0 == call)
-                {
-                    self.start(call, group, source, now, out);
+                if let Some(&(_, group, source)) = self.known.iter().find(|k| k.0 == call) {
+                    if self.only.is_some_and(|only| only != group) {
+                        return;
+                    }
+                    if self.current.is_none() {
+                        self.start(call, group, source, now, out);
+                    }
                 }
             }
         }
@@ -216,6 +222,15 @@ impl Receiver {
         };
         self.current = Some(Call { report, opened: now, first: None, last: None, samples: 0 });
         out(Output::Started { group, source, private });
+    }
+
+    /// Plays only this group from now on, or with `None` scans: any group that
+    /// speaks while no other is being heard. Individual calls are not affected.
+    pub fn listen_only(&mut self, group: Option<u32>, now: Instant, out: &mut dyn FnMut(Output)) {
+        self.only = group;
+        if self.current.as_ref().is_some_and(|c| !c.report.private && group.is_some_and(|g| g != c.report.group)) {
+            self.finish("not the group listened to", now, out);
+        }
     }
 
     /// From now on, play only this individual call.
@@ -329,6 +344,46 @@ mod tests {
         r.leave_private(t, &mut note);
         r.message(&frame(1), t, &mut note); // the group call, still going, is picked up again
         assert_eq!(seen, ["start 77 true", "audio", "end 77 call ended", "start 11 false", "audio"]);
+    }
+
+    #[test]
+    fn with_scanning_off_only_one_group_is_played() {
+        let mut r = Receiver::new(Box::new(Fake));
+        let seen = std::cell::RefCell::new(Vec::new());
+        let mut note = |o: Output| {
+            seen.borrow_mut().push(match o {
+                Output::Started { group, .. } => format!("start {group}"),
+                Output::Audio { .. } => "audio".into(),
+                Output::Ended { report } => format!("end {} {}", report.group, report.why),
+                Output::Note(_) => "note".into(),
+            })
+        };
+        let take = || std::mem::take(&mut *seen.borrow_mut());
+        let t = Instant::now();
+        let later = |s| t + Duration::from_secs(s);
+        let tx = |id: u8, group| Message::GroupTx { call: [id; 16], source: 2, group, priority: 0 };
+        let frame = |id: u8| Message::Frame { call: [id; 16], kind: 0, bits: 288, data: block(0) };
+        r.listen_only(Some(91), t, &mut note);
+        r.message(&tx(1, 91), t, &mut note);
+        r.message(&frame(1), t, &mut note);
+        r.message(&Message::CallEnd { call: [1; 16], state: 3, cause: 0 }, t, &mut note);
+        // Another group in the gap before the reply is left alone, and so does not
+        // keep the reply out.
+        r.message(&tx(2, 92), later(1), &mut note);
+        r.message(&frame(2), later(1), &mut note);
+        r.message(&tx(3, 91), later(2), &mut note);
+        r.message(&frame(2), later(2), &mut note);
+        r.message(&frame(3), later(2), &mut note);
+        assert_eq!(take(), ["start 91", "audio", "end 91 ended by server", "start 91", "audio"]);
+        // Choosing the other group picks up what is being said there.
+        r.listen_only(Some(92), later(3), &mut note);
+        r.message(&frame(3), later(3), &mut note);
+        r.message(&frame(2), later(3), &mut note);
+        assert_eq!(take(), ["end 91 not the group listened to", "start 92", "audio"]);
+        // Scanning again, another group takes over once this one is quiet.
+        r.listen_only(None, later(4), &mut note);
+        r.message(&tx(4, 91), later(9), &mut note);
+        assert_eq!(take(), ["end 92 replaced by a new transmission", "start 91"]);
     }
 
     #[test]

@@ -98,6 +98,8 @@ pub enum Command {
     Text { id: u32, to: u32, group: bool, text: String },
     /// The transmit time-out, from the next transmission on.
     Limit(Duration),
+    /// Whether to listen to every joined group, or only the one chosen to transmit on.
+    Scan(bool),
     Unknown,
 }
 
@@ -342,6 +344,8 @@ pub struct Station {
     /// What the user asks for; absent when nothing may be transmitted.
     pub keys: Option<mpsc::Receiver<Command>>,
     pub texts: Texts,
+    /// Listen to every joined group. Otherwise only to the one chosen to transmit on.
+    pub scan: bool,
     /// News of text messages, for an interface to take.
     pub notes: Vec<text::Note>,
 }
@@ -481,6 +485,7 @@ impl Station {
                     t.stop("changed talkgroup", out);
                 }
                 t.group = Some(group);
+                self.tune(now);
             }
             Command::Call { peer, duplex } => self.call(peer, duplex, now, out),
             Command::Answer => {
@@ -524,8 +529,19 @@ impl Station {
                     t.transmitter.set_limit(limit);
                 }
             }
+            Command::Scan(on) => {
+                self.scan = on;
+                self.tune(now);
+            }
             Command::Unknown => say(if self.calls.is_some() { CALL_HELP.into() } else { "press Enter alone to talk".into() }),
         }
+    }
+
+    /// Tells the receiver which groups to play.
+    pub fn tune(&mut self, now: Instant) {
+        let only = if self.scan { None } else { self.talk.as_ref().and_then(|t| t.group) };
+        let Station { receiver, sinks, .. } = self;
+        receiver.listen_only(only, now, &mut |o| sinks.take(o));
     }
 
     fn note(&mut self, note: text::Note) {

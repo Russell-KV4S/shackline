@@ -236,7 +236,9 @@ class _RadioPageState extends State<RadioPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Padding(padding: EdgeInsets.fromLTRB(16, 14, 16, 8), child: Text('Talkgroups', style: TextStyle(fontWeight: FontWeight.w700))),
+                        _groupsHeading(),
+                        if (!session.scan && session.groups.length > 1)
+                          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Text('Only the Transmit group is heard.', style: TextStyle(color: context.colours.soft, fontSize: 13))),
                         if (session.groups.isEmpty)
                           Padding(padding: EdgeInsets.fromLTRB(16, 0, 16, 4), child: Text('None joined. Add one to talk to a group.', style: TextStyle(color: context.colours.soft, fontSize: 13))),
                         for (final g in session.groups) _groupRow(g),
@@ -292,6 +294,27 @@ class _RadioPageState extends State<RadioPage> {
               Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
             ],
           ),
+        ),
+      );
+
+  Widget _groupsHeading() => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 6, 8, 2),
+        child: Row(
+          children: [
+            const Expanded(child: Text('Talkgroups', style: TextStyle(fontWeight: FontWeight.w700))),
+            MergeSemantics(
+              child: Tooltip(
+                message: session.scan ? 'Hearing every talkgroup joined' : 'Hearing only the Transmit group',
+                child: Row(
+                  children: [
+                    const Text('Scan', style: TextStyle(fontSize: 13)),
+                    const SizedBox(width: 4),
+                    Switch(key: const Key('scan'), value: session.scan, onChanged: session.setScan),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       );
 
@@ -430,7 +453,7 @@ class _Banner extends StatelessWidget {
         who: identity(session.who(heard.source), place: true),
       );
     }
-    return _frame(context, context.colours.soft, context.colours.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', 'Selected to transmit');
+    return _frame(context, context.colours.soft, context.colours.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', session.scan ? 'Selected to transmit' : 'Scan off');
   }
 
   Widget _tag(BuildContext context, Color colour, String text) => Container(

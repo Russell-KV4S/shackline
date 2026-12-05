@@ -41,6 +41,8 @@ pub struct Options {
     pub play: bool,
     /// The transmit time-out timer.
     pub limit: Duration,
+    /// See `Station::scan`.
+    pub scan: bool,
     /// For testing: transmit this audio instead of the microphone.
     pub send: Option<Vec<i16>>,
     /// Put the password in the secure store once the server has accepted it.
@@ -227,8 +229,10 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         dial: None,
         keys: Some(typed),
         texts: Texts::new(config.issi),
+        scan: options.scan,
         notes: Vec::new(),
     };
+    station.tune(Instant::now());
     say(format!("connecting to {} as {}", config.server, config.login_name()));
     let mut remember = options.remember;
     let mut was_live = false;

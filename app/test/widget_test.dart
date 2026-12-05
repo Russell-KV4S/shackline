@@ -431,6 +431,33 @@ void main() {
     session.shutDown();
   });
 
+  testWidgets('scanning can be turned off and on from the talkgroup list', (tester) async {
+    final (backend, session) = await connected(tester);
+    expect(session.scan, isTrue);
+    expect(find.text('Selected to transmit'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('scan')));
+    await tester.pump(tick);
+    expect(backend.preferred.last, {'scan': false});
+    expect(session.scan, isFalse);
+    expect(find.text('Only the Transmit group is heard.'), findsOneWidget);
+    expect(find.text('Scan off'), findsOneWidget);
+    // It changes what is played, not the connection, and sends nothing.
+    expect(backend.started, hasLength(1));
+    expect(backend.commands, isEmpty);
+    await tester.tap(find.byKey(const Key('scan')));
+    await tester.pump(tick);
+    expect(backend.preferred.last, {'scan': true});
+    expect(find.text('Only the Transmit group is heard.'), findsNothing);
+    session.shutDown();
+  });
+
+  testWidgets('scanning left off is remembered', (tester) async {
+    final backend = FakeBackend();
+    backend.saved = {...backend.saved, 'no_scan': true};
+    expect(Session(backend).scan, isFalse);
+    expect(Session(FakeBackend()).scan, isTrue);
+  });
+
   testWidgets('a saved time limit is shown in the settings', (tester) async {
     final backend = FakeBackend();
     backend.saved = {...backend.saved, 'timeout': 120};
