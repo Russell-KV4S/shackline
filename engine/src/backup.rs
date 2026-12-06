@@ -216,6 +216,8 @@ fn checked(mut s: Settings) -> Result<Settings, &'static str> {
     if s.recordings != 0 {
         s.recordings = s.recordings.clamp(library::FEWEST, library::MOST);
     }
+    s.volume = s.volume.map(|v| v.min(store::LOUDEST));
+    s.mic_volume = s.mic_volume.map(|v| v.min(crate::mic::LOUDEST));
     Ok(portable(&s))
 }
 

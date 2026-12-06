@@ -367,6 +367,11 @@ class Session extends ChangeNotifier {
       final seconds = saved['timeout'] as int? ?? 0;
       timeout = seconds > 0 ? seconds : 60;
       scan = saved['no_scan'] != true;
+      volume = (saved['volume'] as int? ?? 100).clamp(0, 200);
+      micVolume = (saved['mic_volume'] as int? ?? 100).clamp(0, 300);
+      micRumble = saved['mic_rumble'] == true;
+      micGate = saved['mic_gate'] == true;
+      micLevel = saved['mic_level'] == true;
       final chosen = saved['theme'] as String? ?? '';
       theme.value = chosen.isEmpty ? 'system' : chosen;
     } catch (e) {
@@ -438,6 +443,16 @@ class Session extends ChangeNotifier {
   /// Listen to every joined talkgroup; otherwise only to the one chosen to
   /// transmit on.
   bool scan = true;
+
+  /// How loud received audio is played, in percent. Over 100 is a gain.
+  int volume = 100;
+
+  /// How loud the microphone is, in percent, and what is done to its sound. Nothing
+  /// is as installed.
+  int micVolume = 100;
+  bool micRumble = false;
+  bool micGate = false;
+  bool micLevel = false;
 
   /// The colour theme's name, or "system" to follow the computer. Apart from
   /// the rest, so that only a change of theme redraws the whole app.
@@ -939,6 +954,37 @@ class Session extends ChangeNotifier {
   void setTimeLimit(int seconds) {
     timeout = seconds;
     _prefer({'timeout': seconds});
+  }
+
+  /// Changes how loud received audio is, at once; it sends nothing.
+  void setVolume(int percent) {
+    final value = percent.clamp(0, 200);
+    if (value == volume) return;
+    volume = value;
+    _prefer({'volume': value});
+  }
+
+  /// Changes how loud the microphone is, at once; it sends nothing.
+  void setMicVolume(int percent) {
+    final value = percent.clamp(0, 300);
+    if (value == micVolume) return;
+    micVolume = value;
+    _prefer({'mic_volume': value});
+  }
+
+  void setMicRumble(bool on) {
+    micRumble = on;
+    _prefer({'mic_rumble': on});
+  }
+
+  void setMicGate(bool on) {
+    micGate = on;
+    _prefer({'mic_gate': on});
+  }
+
+  void setMicLevel(bool on) {
+    micLevel = on;
+    _prefer({'mic_level': on});
   }
 
   /// Changes what is played at once; it sends nothing.

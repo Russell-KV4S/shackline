@@ -8,6 +8,7 @@ pub mod directory;
 pub mod engine;
 mod ffi;
 pub mod library;
+pub mod mic;
 pub mod pick;
 pub mod record;
 pub mod replay;

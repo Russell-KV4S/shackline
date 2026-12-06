@@ -13,7 +13,7 @@ use shackline_core::text::Note;
 use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
 use crate::library::{Clip, Library};
-use crate::{audio, backup, cast, directory, library, pick, record, replay, store, update, voice};
+use crate::{audio, backup, cast, directory, library, mic, pick, record, replay, store, update, voice};
 use shackline_codec::Step;
 
 const SERVER: &str = "https://tetra.freestar.network";
@@ -174,6 +174,13 @@ struct Preferences {
     timeout: Option<u32>,
     /// Whether to listen to every joined group.
     scan: Option<bool>,
+    /// How loud received audio is played, in percent.
+    volume: Option<u32>,
+    /// How loud the microphone is, in percent, and what is done to its sound.
+    mic_volume: Option<u32>,
+    mic_rumble: Option<bool>,
+    mic_gate: Option<bool>,
+    mic_level: Option<bool>,
 }
 
 fn callsign(text: &str) -> Result<String, String> {
@@ -223,6 +230,22 @@ fn prefer(request: &str) -> Result<Value, String> {
     if let Some(scan) = p.scan {
         settings.no_scan = !scan;
     }
+    if let Some(percent) = p.volume {
+        settings.volume = Some(percent.min(store::LOUDEST));
+    }
+    if let Some(percent) = p.mic_volume {
+        settings.mic_volume = Some(percent.min(mic::LOUDEST));
+    }
+    if let Some(on) = p.mic_rumble {
+        settings.mic_rumble = on;
+    }
+    if let Some(on) = p.mic_gate {
+        settings.mic_gate = on;
+    }
+    if let Some(on) = p.mic_level {
+        settings.mic_level = on;
+    }
+    settings.apply_audio();
     store::save(&settings).map_err(|e| e.to_string())?;
     if let Some(running) = engine().as_ref() {
         if p.timeout.is_some() {
@@ -602,6 +625,7 @@ fn backups(request: &str) -> Result<Value, String> {
             }
             settings = next;
             keep(&settings)?;
+            settings.apply_audio();
             library()?.limit(settings.most_recordings()).map_err(|e| e.to_string())?;
         }
     }
@@ -680,6 +704,7 @@ fn describe(s: Snapshot) -> Value {
 pub extern "C" fn tx_load() -> *mut c_char {
     reply(|| {
         let s = store::load();
+        s.apply_audio();
         let has_password = s.remember && store::password(s.id).is_some();
         let mut value = serde_json::to_value(&s).map_err(|e| e.to_string())?;
         value["has_password"] = has_password.into();

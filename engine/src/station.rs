@@ -74,7 +74,7 @@ impl Sinks {
 }
 
 enum Source {
-    Microphone(Microphone),
+    Microphone(Box<Microphone>),
     /// A recording sent at the speed it would be spoken.
     File { started: Instant, sent: usize },
     /// Muted in a full duplex call: silence keeps the call up, with the microphone closed.
@@ -203,7 +203,7 @@ impl Talk {
         match Microphone::open() {
             Ok(m) => {
                 say(format!("using {}", m.description));
-                Some(Source::Microphone(m))
+                Some(Source::Microphone(Box::new(m)))
             }
             Err(e) => {
                 say(format!("cannot transmit: {e}"));

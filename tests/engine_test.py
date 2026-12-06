@@ -423,6 +423,14 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
 
     # The transmit time-out, with the shortest there is so as not to wait long.
     check("keeps a chosen time-out", e.call("tx_prefer", {"timeout": 180})["ok"] and e.call("tx_load")["timeout"] == 180)
+    check("keeps a chosen volume", e.call("tx_prefer", {"volume": 150})["ok"] and e.call("tx_load")["volume"] == 150)
+    check("holds the volume to 200 per cent", e.call("tx_prefer", {"volume": 900})["ok"] and e.call("tx_load")["volume"] == 200)
+    check("and lets it be silent", e.call("tx_prefer", {"volume": 0})["ok"] and e.call("tx_load")["volume"] == 0)
+    e.call("tx_prefer", {"volume": 100})
+    check("keeps a microphone volume held to 300", e.call("tx_prefer", {"mic_volume": 900})["ok"] and e.call("tx_load")["mic_volume"] == 300)
+    check("keeps the microphone options", e.call("tx_prefer", {"mic_rumble": True, "mic_gate": True, "mic_level": True})["ok"]
+          and [e.call("tx_load")[k] for k in ("mic_rumble", "mic_gate", "mic_level")] == [True] * 3)
+    e.call("tx_prefer", {"mic_volume": 100, "mic_rumble": False, "mic_gate": False, "mic_level": False})
     check("holds a time-out to 180 seconds", e.call("tx_prefer", {"timeout": 900})["ok"] and e.call("tx_load")["timeout"] == 180)
     long = os.path.join(folder, "long.wav")
     with wave.open(long, "wb") as w:

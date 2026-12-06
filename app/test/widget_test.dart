@@ -486,6 +486,72 @@ void main() {
     session.shutDown();
   });
 
+  testWidgets('the volume slider sits above the talk button and is kept', (tester) async {
+    final (backend, session) = await connected(tester);
+    expect(session.volume, 100);
+    expect(find.text('100%'), findsNWidgets(2));
+    expect(tester.getBottomLeft(find.byKey(const Key('volume'))).dy, lessThan(tester.getTopLeft(find.byKey(const Key('sound'))).dy));
+    await tester.drag(find.byKey(const Key('volume')), const Offset(120, 0));
+    await tester.pump(tick);
+    expect(session.volume, greaterThan(100));
+    expect(backend.preferred.last, {'volume': session.volume});
+    expect(find.text('${session.volume}%'), findsOneWidget);
+    expect(find.text('RX'), findsOneWidget);
+    expect(find.text('TX'), findsOneWidget);
+    session.setVolume(900);
+    expect(session.volume, 200);
+    session.shutDown();
+  });
+
+  testWidgets('the microphone slider and options are kept', (tester) async {
+    final (backend, session) = await connected(tester);
+    expect((session.micVolume, session.micRumble, session.micGate, session.micLevel), (100, false, false, false));
+    expect(tester.getBottomLeft(find.byKey(const Key('volume'))).dy, lessThan(tester.getTopLeft(find.byKey(const Key('mic-volume'))).dy));
+    expect(tester.getBottomLeft(find.byKey(const Key('mic-volume'))).dy, lessThan(tester.getTopLeft(find.byKey(const Key('sound'))).dy));
+    await tester.drag(find.byKey(const Key('mic-volume')), const Offset(150, 0));
+    await tester.pump(tick);
+    expect(session.micVolume, greaterThan(100));
+    expect(backend.preferred.last, {'mic_volume': session.micVolume});
+    session.setMicVolume(9000);
+    expect(session.micVolume, 300);
+    session.setMicGate(true);
+    expect(backend.preferred.last, {'mic_gate': true});
+    session.setMicRumble(true);
+    session.setMicLevel(true);
+    expect((session.micRumble, session.micGate, session.micLevel), (true, true, true));
+    // Nothing is sent by changing them.
+    expect(backend.commands, isEmpty);
+    session.shutDown();
+  });
+
+  testWidgets('the microphone options are in the settings', (tester) async {
+    final (backend, session) = await connected(tester);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle(tick);
+    for (final key in ['mic-rumble', 'mic-gate', 'mic-level']) {
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pump(tick);
+    }
+    expect((session.micRumble, session.micGate, session.micLevel), (true, true, true));
+    expect(backend.preferred.last, {'mic_level': true});
+    session.shutDown();
+  });
+
+  testWidgets('the microphone settings are remembered', (tester) async {
+    final backend = FakeBackend();
+    backend.saved = {...backend.saved, 'mic_volume': 250, 'mic_gate': true};
+    final s = Session(backend);
+    expect((s.micVolume, s.micGate, s.micRumble), (250, true, false));
+  });
+
+  testWidgets('the volume chosen is remembered', (tester) async {
+    final backend = FakeBackend();
+    backend.saved = {...backend.saved, 'volume': 150};
+    expect(Session(backend).volume, 150);
+    expect(Session(FakeBackend()).volume, 100);
+  });
+
   testWidgets('scanning left off is remembered', (tester) async {
     final backend = FakeBackend();
     backend.saved = {...backend.saved, 'no_scan': true};

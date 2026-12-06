@@ -25,6 +25,8 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Optional ESSID (two-digit suffix) at login | Reported working by another user |
 | Updates from GitHub releases | Built; tried on one computer |
 | Mute button for received audio | Built |
+| Volume sliders above the talk button: RX (to 200%) and TX for the microphone (to 300%) | Built; tested on one computer |
+| Microphone options: cut low rumble, noise gate, automatic gain control (all off as installed) | Built; **not yet tried on TetraX** |
 | Scan switch: hear every joined talkgroup, or only the one you talk on | Built; **not yet tried on TetraX** |
 | Backup and restore of settings, never passwords; automatic if wanted, in a folder you choose | Built; tested on one computer |
 | Colour themes, following the computer by default | Built |
@@ -56,7 +58,7 @@ To make a zip to hand to others (built apart, without the codec):
 The program is built to `.shackline\app-build\build\windows\x64\runner\Release\shackline_app.exe` in your user folder.
 
 1. The first time, press **Set up voice**. Then enter your DMR ID, callsign (optional), the TetraX password and a talkgroup (start with 9990, the parrot), then **Connect**. Tick **Remember the password** and the app connects by itself from then on. The **ESSID** box is optional and normally left empty: a number in it is added to your login name only, and calls still use your 7-digit ID. If the login is refused with it, clear it.
-2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop, and set the time limit (30 to 180 seconds, 60 as installed); the button counts it down while you transmit. The **Sound on** button beside the bar mutes what you receive; calls are still recorded.
+2. Hold the talk bar, or the space bar, to talk. Under **Settings** you can turn "Hold to talk" off, to press once to start and again to stop, and set the time limit (30 to 180 seconds, 60 as installed); the button counts it down while you transmit. The **Sound on** button beside the bar mutes what you receive; calls are still recorded. The **volume slider**, above the talk button, sets how loud received audio is: 100% is as the computer plays it, and up to 200% boosts a quiet signal (a very loud one is cut off rather than wrapped). It is kept, and does not change what is recorded or what is sent. Cast devices have their own volume. The **TX slider** beside it sets how loud your microphone is, and **Settings > Microphone** has three options for the sound sent: cut low rumble, a noise gate, and automatic gain control (AGC), which keeps your level steady. All are off as installed; try them on the parrot (talkgroup 9990) and listen to the replay before using them on air.
 3. With more than one talkgroup joined, the app scans: whichever speaks while no other is heard is played. Turn **Scan** off, above the list, to hear only the group marked **Transmit**, so that another cannot cut into your contact; the others are then neither played nor recorded. The menu button shows or hides talkgroups and the dialler. The speech-bubble button shows or hides messages.
 4. To call a station, type its ID or callsign and press **Call** or **Full duplex call**.
 5. Stations show by callsign once the [RadioID.net](https://radioid.net) list is on your computer. Shackline fetches it when it starts and again when it is over a week old; **Settings > Callsigns** can turn that off, fetch it now, or import a `user.csv` you downloaded yourself.

@@ -415,11 +415,19 @@ class _RadioPageState extends State<RadioPage> {
   Widget _talkBar(double side) => Container(
         decoration: BoxDecoration(border: Border(top: BorderSide(color: context.colours.rule))),
         padding: EdgeInsets.fromLTRB(side, 12, side, 16),
-        child: Row(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           spacing: 8,
           children: [
-            Expanded(child: _TalkButton(session)),
-            _SoundButton(session),
+            _VolumeSlider(session, mic: false),
+            _VolumeSlider(session, mic: true),
+            Row(
+              spacing: 8,
+              children: [
+                Expanded(child: _TalkButton(session)),
+                _SoundButton(session),
+              ],
+            ),
           ],
         ),
       );
@@ -776,6 +784,46 @@ class _Countdown extends StatelessWidget {
       child: Text(
         '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}',
         style: mono.copyWith(color: soon ? background : foreground, fontSize: 24, fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+}
+
+/// How loud received audio is, or the microphone. Past 100% is a gain, for a quiet signal.
+class _VolumeSlider extends StatelessWidget {
+  const _VolumeSlider(this.session, {required this.mic});
+
+  final Session session;
+  final bool mic;
+
+  @override
+  Widget build(BuildContext context) {
+    final percent = mic ? session.micVolume : session.volume;
+    final most = mic ? 300.0 : 200.0;
+    return Tooltip(
+      message: mic
+          ? 'How loud your microphone is. Past 100% it is boosted. This changes what is sent.'
+          : 'How loud received audio is. Past 100% it is boosted, for a quiet signal.',
+      child: Row(
+        children: [
+          SizedBox(width: 28, child: Text(mic ? 'TX' : 'RX', style: TextStyle(color: context.colours.soft, fontWeight: FontWeight.w700))),
+          Icon(mic ? (percent == 0 ? Icons.mic_off : Icons.mic) : (percent == 0 ? Icons.volume_mute : Icons.volume_down), size: 20, color: context.colours.soft),
+          Expanded(
+            child: Slider(
+              key: Key(mic ? 'mic-volume' : 'volume'),
+              value: percent.toDouble(),
+              max: most,
+              divisions: most ~/ 5,
+              label: '$percent%',
+              semanticFormatterCallback: (v) => '${mic ? 'Microphone' : 'Received audio'} ${v.round()} percent',
+              onChanged: (v) => mic ? session.setMicVolume(v.round()) : session.setVolume(v.round()),
+            ),
+          ),
+          SizedBox(
+            width: 52,
+            child: Text('$percent%', textAlign: TextAlign.end, style: TextStyle(color: percent > 100 ? context.colours.amber : context.colours.soft, fontWeight: FontWeight.w700)),
+          ),
+        ],
       ),
     );
   }

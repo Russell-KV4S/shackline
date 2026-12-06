@@ -1,7 +1,7 @@
 //! The default output (to play calls) and input (the microphone), at 8 kHz on our side.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,6 +23,18 @@ pub fn set_muted(on: bool) {
 
 pub fn muted() -> bool {
     MUTED.load(Ordering::Relaxed)
+}
+
+/// How loud received audio is played here, in percent. Over 100 is a gain, and what
+/// it pushes past full scale is cut off rather than wrapped.
+static VOLUME: AtomicU32 = AtomicU32::new(100);
+
+pub fn set_volume(percent: u32) {
+    VOLUME.store(percent.min(300), Ordering::Relaxed);
+}
+
+pub fn volume() -> u32 {
+    VOLUME.load(Ordering::Relaxed)
 }
 
 /// Received audio is being heard on a cast device instead of here.
@@ -146,7 +158,8 @@ fn stream<T: SizedSample + FromSample<f32>>(
             config,
             move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
                 let quiet = shared.mutable.load(Ordering::Relaxed) && (muted() || ELSEWHERE.load(Ordering::Relaxed));
-                let played = fill(&mut shared.queue.lock().unwrap(), out, channels, prime, quiet);
+                let gain = volume() as f32 / 100.0;
+                let played = fill(&mut shared.queue.lock().unwrap(), out, channels, prime, quiet, gain);
                 shared.played.fetch_add(played, Ordering::Relaxed);
             },
             |e| crate::say(format!("audio output problem: {e}")),
@@ -157,7 +170,7 @@ fn stream<T: SizedSample + FromSample<f32>>(
 
 /// Gives the device its next samples and returns how many were taken. When quiet,
 /// audio is used up at the same rate, so unmuting carries on with what is current.
-fn fill<T: SizedSample + FromSample<f32>>(q: &mut Queue, out: &mut [T], channels: usize, prime: usize, quiet: bool) -> u64 {
+fn fill<T: SizedSample + FromSample<f32>>(q: &mut Queue, out: &mut [T], channels: usize, prime: usize, quiet: bool, gain: f32) -> u64 {
     if !q.playing && (q.samples.len() >= prime || (q.flush && !q.samples.is_empty())) {
         q.playing = true;
     }
@@ -168,7 +181,7 @@ fn fill<T: SizedSample + FromSample<f32>>(q: &mut Queue, out: &mut [T], channels
             Some(_) => played += 1,
             None => q.playing = false,
         }
-        frame.fill(T::from_sample(if quiet { 0.0 } else { next.unwrap_or(0.0) }));
+        frame.fill(T::from_sample(if quiet { 0.0 } else { (next.unwrap_or(0.0) * gain).clamp(-1.0, 1.0) }));
     }
     played
 }
@@ -180,6 +193,7 @@ pub struct Microphone {
     /// Times the system reported that captured audio was lost.
     gaps: Arc<AtomicU64>,
     resampler: Resampler,
+    processor: crate::mic::Processor,
     _stream: cpal::Stream,
 }
 
@@ -205,6 +219,7 @@ impl Microphone {
             captured,
             gaps,
             resampler: Resampler::new(rate, SAMPLE_RATE),
+            processor: crate::mic::Processor::default(),
             _stream: stream,
         })
     }
@@ -216,7 +231,9 @@ impl Microphone {
     /// What has arrived since the last read, as 8 kHz audio.
     pub fn read(&mut self) -> Vec<i16> {
         let new = std::mem::take(&mut *self.captured.lock().unwrap());
-        self.resampler.run_f32(&new).into_iter().map(|s| (s * 32767.0) as i16).collect()
+        let mut heard: Vec<i16> = self.resampler.run_f32(&new).into_iter().map(|s| (s * 32767.0) as i16).collect();
+        self.processor.run(&mut heard, crate::mic::Params::now());
+        heard
     }
 }
 
@@ -323,11 +340,25 @@ mod tests {
     fn muted_audio_is_used_up_but_not_heard() {
         let mut q = Queue { samples: (0..8).map(|_| 0.5).collect(), ..Queue::default() };
         let mut out = [1.0f32; 4];
-        assert_eq!(fill(&mut q, &mut out, 2, 1, true), 2);
+        assert_eq!(fill(&mut q, &mut out, 2, 1, true, 1.0), 2);
         assert_eq!(out, [0.0; 4]);
         assert_eq!(q.samples.len(), 6);
-        assert_eq!(fill(&mut q, &mut out, 2, 1, false), 2);
+        assert_eq!(fill(&mut q, &mut out, 2, 1, false, 1.0), 2);
         assert_eq!(out, [0.5; 4]);
+    }
+
+    #[test]
+    fn volume_scales_and_never_wraps() {
+        let mut q = Queue { samples: (0..8).map(|_| 0.5).collect(), ..Queue::default() };
+        let mut out = [0.0f32; 4];
+        fill(&mut q, &mut out, 2, 1, false, 0.5);
+        assert_eq!(out, [0.25; 4]);
+        fill(&mut q, &mut out, 2, 1, false, 1.5);
+        assert_eq!(out, [0.75; 4]);
+        fill(&mut q, &mut out, 2, 1, false, 2.0);
+        assert_eq!(out, [1.0; 4]);
+        fill(&mut q, &mut out, 2, 1, false, 0.0);
+        assert_eq!(out, [0.0; 4]);
     }
 
     #[test]

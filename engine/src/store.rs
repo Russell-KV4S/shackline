@@ -7,7 +7,7 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{backup, library};
+use crate::{audio, backup, library, mic};
 
 /// Set by tests, so that they leave the user's settings and passwords alone.
 const TEST_FOLDER: &str = "SHACKLINE_DATA_DIR";
@@ -54,7 +54,19 @@ pub struct Settings {
     pub auto_backup: bool,
     /// Where backups go; empty for the usual folder.
     pub backup_folder: String,
+    /// How loud received audio is played, in percent; none for the usual 100.
+    pub volume: Option<u32>,
+    /// How loud the microphone is, in percent; none for the usual 100.
+    pub mic_volume: Option<u32>,
+    /// Microphone processing the user has turned on.
+    pub mic_rumble: bool,
+    pub mic_gate: bool,
+    pub mic_level: bool,
 }
+
+/// Received audio's volume: the usual, and the most. Above 100 is a gain.
+pub const VOLUME: u32 = 100;
+pub const LOUDEST: u32 = 200;
 
 /// The transmit time-out unless another is chosen, and the range of choice.
 pub const TIMEOUT: u32 = 60;
@@ -67,6 +79,24 @@ impl Settings {
             0 => TIMEOUT,
             n => n.clamp(SHORTEST, LONGEST),
         }))
+    }
+
+    pub fn loudness(&self) -> u32 {
+        self.volume.map_or(VOLUME, |v| v.min(LOUDEST))
+    }
+
+    pub fn mic_loudness(&self) -> u32 {
+        self.mic_volume.map_or(mic::USUAL, |v| v.min(mic::LOUDEST))
+    }
+
+    pub fn mic_options(&self) -> u32 {
+        [(self.mic_rumble, mic::RUMBLE), (self.mic_gate, mic::GATE), (self.mic_level, mic::LEVEL)].iter().filter(|(on, _)| *on).map(|(_, bit)| bit).sum()
+    }
+
+    /// Hands what the audio needs to the audio.
+    pub fn apply_audio(&self) {
+        audio::set_volume(self.loudness());
+        mic::set(self.mic_loudness(), self.mic_options());
     }
 
     pub fn most_recordings(&self) -> u32 {

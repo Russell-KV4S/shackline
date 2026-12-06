@@ -109,6 +109,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   _section('Support Shackline', _support()),
                   _section('Login', _login()),
                   _section('Talk button', _talkButton()),
+                  _section('Microphone', _microphone()),
                   _section('Appearance', _appearance()),
                   _section('Recordings', _recordings()),
                   _section('Callsigns', _callsigns()),
@@ -581,6 +582,26 @@ class _SettingsPageState extends State<SettingsPage> {
           style: TextStyle(color: context.colours.soft, fontSize: 12),
         ),
       ];
+
+  List<Widget> _microphone() {
+    Widget option(String key, String title, String text, bool value, void Function(bool) change) => SwitchListTile(
+          key: Key(key),
+          contentPadding: EdgeInsets.zero,
+          title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+          subtitle: Text(text, style: TextStyle(color: context.colours.soft, fontSize: 12)),
+          value: value,
+          onChanged: change,
+        );
+    return [
+      Text(
+        'The TX slider above the talk button sets how loud your microphone is. These change the sound before it is sent, and all start off. Try them on the parrot, talkgroup 9990, and listen to the replay.',
+        style: TextStyle(color: context.colours.soft, fontSize: 12),
+      ),
+      option('mic-rumble', 'Cut low rumble', 'Removes desk thumps, wind and hum below about 120 Hz.', session.micRumble, session.setMicRumble),
+      option('mic-gate', 'Noise gate', 'Closes the microphone between words, so that room noise is not sent. Set too high by a quiet voice, it can clip the starts of words: turn the TX slider up first.', session.micGate, session.setMicGate),
+      option('mic-level', 'Automatic gain control (AGC)', 'Raises quiet speech and lowers loud, so that you are heard at much the same level however you speak. Gain changes slowly, within half to four times, and silence is not raised. Best with the noise gate on.', session.micLevel, session.setMicLevel),
+    ];
+  }
 
   Widget _meaning(String name, String text, bool chosen) => Container(
         padding: const EdgeInsets.all(10),
