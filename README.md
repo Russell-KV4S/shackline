@@ -26,6 +26,7 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Updates from GitHub releases | Built; tried on one computer |
 | Mute button for received audio | Built |
 | Scan switch: hear every joined talkgroup, or only the one you talk on | Built; **not yet tried on TetraX** |
+| Backup and restore of settings, never passwords; automatic if wanted, in a folder you choose | Built; tested on one computer |
 | Colour themes, following the computer by default | Built |
 | Selectable transmit time limit (to 180 s) with a countdown | Built; **longer limits not yet tried on TetraX** |
 | Casting received audio to a Google TV, Chromecast or Nest speaker | Built; **not yet played on a real device** |
@@ -64,6 +65,8 @@ The program is built to `.shackline\app-build\build\windows\x64\runner\Release\s
 
 7. **Settings > Appearance** picks a colour theme: Follow system (the default, light or dark as the computer is set), Light, Dark, Solarized Light and Dark, Catppuccin Latte and Mocha, Dracula, Nord, Gruvbox or Tokyo Night.
 8. The cast button on the top bar plays what you receive on a Google TV, Chromecast or Nest speaker on your network, a few seconds behind. If Windows asks, allow Shackline on private networks. A Cast device's certificate cannot be checked, and the audio crosses your network unencrypted.
+
+9. **Settings > Backup and restore** saves your settings to a file, **never your password**. **Back up now** makes one; **Back up by itself** keeps one up to date as you change settings; **Choose folder…** says where (a synced folder, say). To restore, press **Restore** beside a backup, or choose another file; you are told what will change first. A backup holds your DMR ID, callsign and talkgroups.
 
 The password is saved only if you ask, in Windows Credential Manager. Other settings are in `%APPDATA%\Shackline\settings.json`. Use your ID on one program or radio at a time.
 

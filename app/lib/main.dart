@@ -80,7 +80,7 @@ class _ShacklineAppState extends State<ShacklineApp> {
             )
           : ListenableBuilder(
               listenable: session,
-              builder: (context, _) => session.open ? RadioPage(session) : LoginPage(session),
+              builder: (context, _) => session.open ? RadioPage(session) : LoginPage(session, key: ValueKey(session.restores)),
             ),
     );
   }

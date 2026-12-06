@@ -80,10 +80,10 @@ def voice(call, data):
 class Engine:
     def __init__(self, path):
         self.dll = ctypes.CDLL(path)
-        for name in ("tx_load", "tx_start", "tx_command", "tx_poll", "tx_stop", "tx_forget", "tx_prefer", "tx_recordings"):
+        for name in ("tx_load", "tx_start", "tx_command", "tx_poll", "tx_stop", "tx_forget", "tx_prefer", "tx_recordings", "tx_backup"):
             getattr(self.dll, name).restype = ctypes.c_void_p
         self.dll.tx_free.argtypes = [ctypes.c_void_p]
-        self.dll.tx_start.argtypes = self.dll.tx_command.argtypes = self.dll.tx_prefer.argtypes = self.dll.tx_recordings.argtypes = [ctypes.c_char_p]
+        self.dll.tx_start.argtypes = self.dll.tx_command.argtypes = self.dll.tx_prefer.argtypes = self.dll.tx_recordings.argtypes = self.dll.tx_backup.argtypes = [ctypes.c_char_p]
         self.log = []
         self.texts = []
         self.last = {}
@@ -338,6 +338,42 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("password is not in the settings file or messages", mock.PASSWORD not in written and not any(mock.PASSWORD in line for line in e.log))
     check("forgets it when asked", e.call("tx_forget")["ok"] is True and not e.call("tx_load")["has_password"])
     e.call("tx_stop")
+
+    # Backup and restore. Passwords are never in a backup.
+    def backup(cmd, **more):
+        return e.call("tx_backup", {"cmd": cmd, **more})
+
+    saves = os.path.join(folder, "saves")
+    check("keeps backups where chosen", backup("folder", path=saves)["folder"] == saves)
+    check("connects and remembers again", e.call("tx_start", {**request, "remember": True}).get("ok") is True
+          and e.wait(lambda s: s["link"] == "online", 30) and e.wait(lambda _: e.call("tx_load")["has_password"]))
+    kinds = lambda reply: sorted(b["kind"] for b in reply["backups"])
+    check("backs up by itself once asked", kinds(backup("auto", on=True)) == ["automatic"])
+    e.call("tx_prefer", {"theme": "nord"})
+    automatic = os.path.join(saves, next(n for n in os.listdir(saves) if "-automatic" in n))
+    check("and follows a change", json.load(open(automatic, encoding="utf-8"))["settings"]["theme"] == "nord")
+    mine = backup("now")["written"]
+    check("no backup holds the password", all(mock.PASSWORD not in open(os.path.join(saves, n), encoding="utf-8").read() for n in os.listdir(saves)))
+
+    other = os.path.join(saves, "other.json")
+    json.dump({"shackline_backup": 1, "settings": {"id": 7654321, "groups": [91], "talk": 91, "theme": "dracula", "remember": True}},
+              open(other, "w", encoding="utf-8"))
+    found = backup("look", path=other)["found"]
+    check("says what a restore would cost", found["forgets"] == US and found["id"] == 7654321 and e.poll()["link"] == "online")
+    while not received.empty():
+        received.get()
+    done = backup("restore", path=other)
+    check("restoring logs off first", until(b"\xf0\x00")[0][:2] == b"\xf0\x00" and e.poll()["link"] == "stopped")
+    now = e.call("tx_load")
+    check("puts the settings back", (now["id"], now["groups"], now["theme"], now["has_password"]) == (7654321, [91], "dracula", False))
+    check("keeps this computer's backup choices", now["auto_backup"] is True and now["backup_folder"] == saves)
+    check("keeps what it replaced", json.load(open(done["before"], encoding="utf-8"))["settings"]["id"] == US)
+    check("the old login's password has gone", e.call("tx_start", {**request, "password": ""}).get("error") == "a password is needed")
+    check("a backup by hand brings the first back", backup("restore", path=mine).get("folder") == saves and e.call("tx_load")["theme"] == "nord")
+    check("refuses what is not a backup", "not a Shackline backup" in backup("restore", path=wav).get("error", "")
+          and e.call("tx_load")["id"] == US)
+    backup("auto", on=False)
+    backup("folder", path="")
 
     mock.events.clear()
     check("connects with an ESSID", e.call("tx_start", {**request, "essid": 7}).get("ok") is True

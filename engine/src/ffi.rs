@@ -13,7 +13,7 @@ use shackline_core::text::Note;
 use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
 use crate::library::{Clip, Library};
-use crate::{audio, cast, directory, library, record, replay, store, update, voice};
+use crate::{audio, backup, cast, directory, library, pick, record, replay, store, update, voice};
 use shackline_codec::Step;
 
 const SERVER: &str = "https://tetra.freestar.network";
@@ -492,6 +492,146 @@ fn casting(request: &str) -> Result<Value, String> {
     }))
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "lowercase")]
+enum Backups {
+    /// How things stand, with what the window for choosing has answered.
+    Status,
+    /// Whether to keep a backup up to date.
+    Auto { on: bool },
+    /// Where backups go; empty for the usual folder.
+    Folder { path: String },
+    /// Put up the system's window to choose a folder or a backup.
+    Browse { what: String },
+    /// Back up to a new file now.
+    Now,
+    /// What restoring a file would do.
+    Look { path: String },
+    /// Replace the settings with those in a file. Closes any connection.
+    Restore { path: String },
+}
+
+fn summary(b: &backup::Backup) -> Value {
+    json!({
+        "path": b.path.display().to_string(),
+        "name": b.path.file_name().map(|n| n.to_string_lossy().into_owned()),
+        "kind": backup::kind(&b.path),
+        "saved": b.saved,
+        "version": b.version,
+        "id": b.settings.id,
+        "essid": b.settings.essid,
+        "callsign": b.settings.callsign,
+        "groups": b.settings.groups,
+    })
+}
+
+/// How many recordings are beyond what `settings` keeps.
+fn surplus(settings: &store::Settings) -> usize {
+    let kept = library().and_then(|l| l.list().map_err(|e| e.to_string()));
+    kept.map_or(0, |clips| clips.len().saturating_sub(settings.most_recordings() as usize))
+}
+
+/// A path as typed or chosen: quotes dropped, and it must say where from.
+fn full_path(text: &str) -> Result<std::path::PathBuf, String> {
+    let path = std::path::PathBuf::from(text.trim().trim_matches('"'));
+    if path.is_absolute() { Ok(path) } else { Err("give the whole path, from the drive".into()) }
+}
+
+fn backups(request: &str) -> Result<Value, String> {
+    let request: Backups = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
+    let keep = |settings: &store::Settings| store::save(settings).map_err(|e| e.to_string());
+    let mut settings = store::load();
+    let mut extra = serde_json::Map::new();
+    match request {
+        Backups::Status => {}
+        Backups::Auto { on } => {
+            settings.auto_backup = on;
+            if on {
+                backup::set_aside(&settings)?;
+            }
+            keep(&settings)?;
+        }
+        Backups::Folder { path } => {
+            settings.backup_folder = if path.trim().is_empty() {
+                String::new()
+            } else {
+                let folder = full_path(&path)?;
+                std::fs::create_dir_all(&folder).map_err(|e| format!("cannot use {}: {e}", folder.display()))?;
+                folder.display().to_string()
+            };
+            if settings.auto_backup {
+                backup::set_aside(&settings)?;
+            }
+            keep(&settings)?;
+        }
+        Backups::Browse { what } => {
+            let folder = backup::folder(&settings)?;
+            let what = match what.as_str() {
+                "folder" => pick::What::Folder,
+                "file" => pick::What::File,
+                _ => return Err("a folder or a file".into()),
+            };
+            // So that the window can open there. If it cannot be made, it opens elsewhere.
+            let _ = std::fs::create_dir_all(&folder);
+            pick::ask(what, folder)?;
+        }
+        Backups::Now => {
+            let path = backup::now_to(&settings)?;
+            extra.insert("written".into(), path.display().to_string().into());
+        }
+        Backups::Look { path } => {
+            let found = backup::read(&full_path(&path)?)?;
+            let next = backup::merged(&settings, &found.settings);
+            let mut value = summary(&found);
+            value["forgets"] = backup::forgets(&settings, &next).into();
+            value["deletes"] = surplus(&next).into();
+            value["keeps"] = next.most_recordings().into();
+            extra.insert("found".into(), value);
+        }
+        Backups::Restore { path } => {
+            // Read first: the file may be one about to be written over.
+            let found = backup::read(&full_path(&path)?)?;
+            let next = backup::merged(&settings, &found.settings);
+            if settings.id != 0 {
+                let before = backup::before_restore(&settings)?;
+                extra.insert("before".into(), before.display().to_string().into());
+            }
+            close();
+            if let Some(id) = backup::forgets(&settings, &next) {
+                store::forget_password(id)?;
+            }
+            settings = next;
+            keep(&settings)?;
+            library()?.limit(settings.most_recordings()).map_err(|e| e.to_string())?;
+        }
+    }
+    let (answer, refused) = pick::take();
+    let mut value = json!({
+        "folder": backup::folder(&settings)?.display().to_string(),
+        "usual": settings.backup_folder.is_empty(),
+        "auto": settings.auto_backup,
+        "choosing": pick::open(),
+        "chosen": answer.map(|(what, path)| json!({ "what": if what == pick::What::Folder { "folder" } else { "file" }, "path": path.display().to_string() })),
+        // Not "error", which would mean the request itself was refused.
+        "problem": refused.or_else(backup::problem),
+        "backups": backup::list(&settings).iter().map(summary).collect::<Vec<_>>(),
+    });
+    if let Some(map) = value.as_object_mut() {
+        map.extend(extra);
+    }
+    Ok(value)
+}
+
+/// Stops what is playing, casting and connected.
+fn close() {
+    replay::stop();
+    cast::stop();
+    let old = engine().take();
+    if let Some(old) = old {
+        old.stop();
+    }
+}
+
 fn phase(p: Phase) -> &'static str {
     match p {
         Phase::Idle => "idle",
@@ -633,6 +773,17 @@ pub unsafe extern "C" fn tx_cast(request: *const c_char) -> *mut c_char {
     reply(move || casting(request?))
 }
 
+/// Backing the settings up and restoring them. Passwords are never part of it.
+///
+/// # Safety
+/// `request` must be null or point to a zero-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tx_backup(request: *const c_char) -> *mut c_char {
+    // SAFETY: passed on from the caller.
+    let request = unsafe { read(request) };
+    reply(move || backups(request?))
+}
+
 /// The state of the connection, and new messages.
 #[unsafe(no_mangle)]
 pub extern "C" fn tx_poll() -> *mut c_char {
@@ -643,12 +794,7 @@ pub extern "C" fn tx_poll() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn tx_stop() -> *mut c_char {
     reply(|| {
-        replay::stop();
-        cast::stop();
-        let old = engine().take();
-        if let Some(old) = old {
-            old.stop();
-        }
+        close();
         Ok(json!({ "ok": true }))
     })
 }

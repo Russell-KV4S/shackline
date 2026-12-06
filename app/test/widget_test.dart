@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:shackline/backend.dart';
 import 'package:shackline/main.dart';
+import 'package:shackline/radio_page.dart';
 import 'package:shackline/session.dart';
+import 'package:shackline/settings.dart';
 
 class FakeBackend implements Backend {
   Json saved = {'id': 0, 'groups': [], 'talk': null, 'remember': false, 'has_password': false};
@@ -88,6 +90,37 @@ class FakeBackend implements Backend {
     if (cmd == 'stop') casting = {...casting, 'state': 'off', 'device': null};
     if (cmd == 'here') casting = {...casting, 'here': request['on']};
     return casting;
+  }
+
+  /// Backups: those in the folder, what was asked, what the window for choosing
+  /// answers, and the settings a restore would put in place.
+  List<Json> files = [];
+  final backupAsked = <Json>[];
+  Json backing = {'folder': 'somewhere', 'usual': true, 'auto': false, 'choosing': false, 'problem': null};
+  Json? choice;
+  Json restored = {};
+  Json lookExtra = {'forgets': null, 'deletes': 0, 'keeps': 50};
+
+  @override
+  Json backup(Json request) {
+    final cmd = request['cmd'];
+    if (cmd != 'status') backupAsked.add(request);
+    if (cmd == 'auto') backing = {...backing, 'auto': request['on']};
+    if (cmd == 'folder') backing = {...backing, 'folder': request['path'] == '' ? 'somewhere' : request['path'], 'usual': request['path'] == ''};
+    if (cmd == 'restore') saved = restored;
+    Json? chosen;
+    if (cmd == 'status' && backing['choosing'] == true) {
+      backing = {...backing, 'choosing': false};
+      chosen = choice;
+    }
+    if (cmd == 'browse') backing = {...backing, 'choosing': true};
+    return {
+      ...backing,
+      'chosen': chosen,
+      'backups': files,
+      if (cmd == 'now') 'written': 'somewhere/new.json',
+      if (cmd == 'look') 'found': {...?files.firstOrNull, 'path': request['path'], ...lookExtra},
+    };
   }
 
   /// Recordings, and what was asked of them.
@@ -480,6 +513,107 @@ void main() {
     await tester.tap(find.byKey(const Key('coffee')));
     await tester.pump(tick);
     expect(find.textContaining('Could not open your browser'), findsOneWidget);
+    session.shutDown();
+  });
+
+  Json backupFile(int id) => {'path': 'somewhere/a.json', 'name': 'a.json', 'kind': 'automatic', 'saved': 1796488200000, 'version': '1.0.0', 'id': id, 'essid': 0, 'callsign': 'N0CALL', 'groups': [91]};
+
+  /// Opens the settings from the login screen and scrolls to something there.
+  Future<void> settingsAt(WidgetTester tester, Finder what) async {
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(what);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> press(WidgetTester tester, Finder what) async {
+    await tester.ensureVisible(what);
+    await tester.pumpAndSettle();
+    await tester.tap(what);
+    await tester.pump();
+  }
+
+  testWidgets('settings are backed up by hand or by themselves, where chosen', (tester) async {
+    final backend = FakeBackend()..choice = {'what': 'folder', 'path': 'elsewhere'};
+    await tester.pumpWidget(ShacklineApp(session: Session(backend)));
+    await settingsAt(tester, find.byKey(const Key('backup-now')));
+    expect(find.text('No backups in that folder yet.'), findsOneWidget);
+    expect(find.textContaining('Your password is never in it'), findsOneWidget);
+
+    await press(tester, find.byKey(const Key('backup-now')));
+    expect(find.text('Backed up to somewhere/new.json'), findsOneWidget);
+
+    await press(tester, find.byKey(const Key('backup-auto')));
+    expect(backend.backupAsked.last, {'cmd': 'auto', 'on': true});
+
+    await press(tester, find.byKey(const Key('backup-choose')));
+    expect(find.text('Choose in the window that has opened.'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(backend.backupAsked.last, {'cmd': 'folder', 'path': 'elsewhere'});
+    expect(find.text('elsewhere'), findsOneWidget);
+    expect(find.text('Choose in the window that has opened.'), findsNothing);
+
+    await press(tester, find.text('Use the usual folder'));
+    expect(backend.backupAsked.last, {'cmd': 'folder', 'path': ''});
+  });
+
+  testWidgets('a backup is restored only when agreed, and the screens take it up', (tester) async {
+    final backend = FakeBackend()
+      ..files = [backupFile(1234567)]
+      ..restored = {'id': 1234567, 'groups': [91], 'talk': 91, 'remember': false, 'has_password': false, 'callsign': 'N0CALL', 'theme': 'nord', 'timeout': 120}
+      ..lookExtra = {'forgets': 7654321, 'deletes': 3, 'keeps': 25};
+    final session = Session(backend);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    await settingsAt(tester, find.byKey(const Key('restore-a.json')));
+
+    await tester.tap(find.byKey(const Key('restore-a.json')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('password saved for 7654321 is removed'), findsOneWidget);
+    expect(find.textContaining('the oldest 3 will be deleted'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(backend.backupAsked.where((r) => r['cmd'] == 'restore'), isEmpty);
+
+    await tester.tap(find.byKey(const Key('restore-a.json')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('restore-yes')));
+    await tester.pumpAndSettle();
+    expect(backend.backupAsked.last, {'cmd': 'restore', 'path': 'somewhere/a.json'});
+    expect(find.text('Settings restored.'), findsOneWidget);
+    expect((session.theme.value, session.timeout, session.callsign), ('nord', 120, 'N0CALL'));
+
+    // The login screen underneath starts again with what was restored.
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expect(find.text('1234567'), findsOneWidget);
+    expect(find.text('91'), findsOneWidget);
+  });
+
+  testWidgets('restoring disconnects first, and a file can be chosen in a window', (tester) async {
+    final backend = FakeBackend()
+      ..saved = {'id': 1234567, 'groups': [9990], 'talk': 9990, 'remember': true, 'has_password': true}
+      ..restored = {'id': 1234567, 'groups': [91], 'talk': 91, 'remember': true, 'has_password': true}
+      ..files = [backupFile(1234567)]
+      ..choice = {'what': 'file', 'path': 'other/b.json'};
+    final session = Session(backend);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    await tester.pump();
+    expect(session.open, isTrue);
+    openSettings(tester.element(find.byType(RadioPage)), session);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.ensureVisible(find.byKey(const Key('backup-file')));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byKey(const Key('backup-file')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Shackline disconnects first.'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('restore-yes')));
+    await tester.pump(const Duration(seconds: 1));
+    expect(backend.backupAsked.last, {'cmd': 'restore', 'path': 'other/b.json'});
+    expect(session.open, isFalse);
+    expect(session.groups, [91]);
+    await tester.pumpWidget(const SizedBox());
     session.shutDown();
   });
 

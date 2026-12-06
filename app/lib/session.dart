@@ -271,8 +271,87 @@ class CastStatus {
   CastStatus failed(String why) => CastStatus(searching: searching, devices: devices, state: state, device: device, here: here, problem: why);
 }
 
+/// A file of saved settings. It never holds a password.
+class BackupFile {
+  BackupFile.from(Json j)
+      : path = j['path'] as String,
+        name = j['name'] as String? ?? '',
+        kind = j['kind'] as String? ?? 'manual',
+        saved = DateTime.fromMillisecondsSinceEpoch(j['saved'] as int? ?? 0),
+        version = j['version'] as String? ?? '',
+        id = j['id'] as int? ?? 0,
+        callsign = j['callsign'] as String? ?? '',
+        groups = List<int>.from(j['groups'] as List? ?? const []),
+        forgets = j['forgets'] as int?,
+        deletes = j['deletes'] as int? ?? 0,
+        keeps = j['keeps'] as int? ?? 0;
+
+  final String path;
+  final String name;
+
+  /// `manual`, `automatic`, `previous` or `before-restore`.
+  final String kind;
+  final DateTime saved;
+
+  /// The version of Shackline that wrote it.
+  final String version;
+  final int id;
+  final String callsign;
+  final List<int> groups;
+
+  /// What restoring it would cost, when asked: a saved password for this ID,
+  /// and this many of the oldest recordings, keeping [keeps].
+  final int? forgets;
+  final int deletes;
+  final int keeps;
+}
+
+/// How backing up the settings stands.
+class Backups {
+  const Backups({this.folder = '', this.usual = true, this.auto = false, this.choosing = false, this.files = const [], this.problem, this.note});
+
+  factory Backups.from(Json j, {String? note}) => Backups(
+        folder: j['folder'] as String? ?? '',
+        usual: j['usual'] != false,
+        auto: j['auto'] == true,
+        choosing: j['choosing'] == true,
+        files: [for (final f in j['backups'] as List? ?? const []) BackupFile.from(f as Json)],
+        problem: j['problem'] as String?,
+        note: note,
+      );
+
+  final String folder;
+
+  /// No folder has been chosen.
+  final bool usual;
+
+  /// A backup is kept up to date as the settings change.
+  final bool auto;
+
+  /// The system's window for choosing is up.
+  final bool choosing;
+
+  /// Those in the folder, newest first.
+  final List<BackupFile> files;
+  final String? problem;
+
+  /// What was last done.
+  final String? note;
+
+  Backups failed(String why) => Backups(folder: folder, usual: usual, auto: auto, files: files, problem: why);
+}
+
 class Session extends ChangeNotifier {
   Session(this.backend, {this.clock = DateTime.now, this.quit = _end, this.browse = _openPage}) {
+    _read();
+    _askVoice({'cmd': 'status'});
+    _askList({'cmd': 'status'});
+    refreshRecordings();
+    _askUpdate({'cmd': 'status'});
+  }
+
+  /// Takes in the saved settings.
+  void _read() {
     try {
       final saved = backend.load();
       id = saved['id'] as int? ?? 0;
@@ -286,17 +365,13 @@ class Session extends ChangeNotifier {
       menuOpen = saved['hide_menu'] != true;
       messagesOpen = saved['messages'] == true;
       final seconds = saved['timeout'] as int? ?? 0;
-      if (seconds > 0) timeout = seconds;
+      timeout = seconds > 0 ? seconds : 60;
       scan = saved['no_scan'] != true;
       final chosen = saved['theme'] as String? ?? '';
-      if (chosen.isNotEmpty) theme.value = chosen;
+      theme.value = chosen.isEmpty ? 'system' : chosen;
     } catch (e) {
       error = 'Cannot read the settings: $e';
     }
-    _askVoice({'cmd': 'status'});
-    _askList({'cmd': 'status'});
-    refreshRecordings();
-    _askUpdate({'cmd': 'status'});
   }
 
   static void _end() => exit(0);
@@ -323,6 +398,7 @@ class Session extends ChangeNotifier {
   static const _updateEvery = Duration(milliseconds: 500);
   static const _castEvery = Duration(milliseconds: 500);
   static const _replayEvery = Duration(milliseconds: 100);
+  static const _chooseEvery = Duration(milliseconds: 200);
   static const _ringEvery = Duration(seconds: 3);
   static const _logLength = 500;
   static const _historyLength = 200;
@@ -390,6 +466,15 @@ class Session extends ChangeNotifier {
 
   CastStatus cast = const CastStatus();
   Timer? _castTimer;
+
+  Backups backups = const Backups();
+  Timer? _chooseTimer;
+
+  /// A backup file chosen in the system's window, waiting to be offered.
+  String? chosenBackup;
+
+  /// Counts restores, so that screens holding old settings start again.
+  int restores = 0;
   int _revision = 0;
   final Map<int, Person?> _people = {};
   Timer? _listTimer;
@@ -679,6 +764,88 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
+  void refreshBackups() => _askBackup({'cmd': 'status'});
+
+  void setBackupAuto(bool on) => _askBackup({'cmd': 'auto', 'on': on});
+
+  /// An empty path means the usual folder.
+  void setBackupFolder(String path) => _askBackup({'cmd': 'folder', 'path': path});
+
+  /// Puts up the system's window to choose the folder, or a file to restore.
+  void chooseBackup({required bool file}) => _askBackup({'cmd': 'browse', 'what': file ? 'file' : 'folder'});
+
+  void backUpNow() => _askBackup({'cmd': 'now'});
+
+  /// What a file holds and what restoring it would cost; nothing if it cannot
+  /// be used, with the reason in [backups].
+  BackupFile? lookAtBackup(String path) {
+    final found = _askBackup({'cmd': 'look', 'path': path})?['found'] as Json?;
+    return found == null ? null : BackupFile.from(found);
+  }
+
+  /// Disconnects, and replaces the settings with those in the file. Returns
+  /// false if it could not.
+  bool restoreBackup(String path) {
+    if (open) disconnect();
+    final before = id;
+    if (_askBackup({'cmd': 'restore', 'path': path}) == null) return false;
+    _password = '';
+    error = null;
+    _read();
+    if (id != before) {
+      history.clear();
+      texts.clear();
+      unread = 0;
+    }
+    restores++;
+    refreshRecordings();
+    _askList({'cmd': 'status'});
+    _askUpdate({'cmd': 'status'});
+    return true;
+  }
+
+  /// Asks about backups, and keeps asking while the system's window is up.
+  /// Trouble here is shown with them, not as the connection's.
+  Json? _askBackup(Json request) {
+    Json reply;
+    try {
+      reply = backend.backup(request);
+    } catch (e) {
+      reply = {'error': '$e'};
+    }
+    final refused = reply['error'] as String?;
+    if (refused != null) {
+      log.add(refused);
+      backups = backups.failed(refused);
+    } else {
+      final written = reply['written'] as String?;
+      final note = written != null
+          ? 'Backed up to $written'
+          : switch (request['cmd']) {
+              'restore' => 'Settings restored.',
+              'status' => backups.note,
+              _ => null,
+            };
+      backups = Backups.from(reply, note: note);
+    }
+    if (backups.choosing) {
+      _chooseTimer ??= Timer.periodic(_chooseEvery, (_) => _askBackup({'cmd': 'status'}));
+    } else {
+      _chooseTimer?.cancel();
+      _chooseTimer = null;
+    }
+    final chosen = refused == null ? reply['chosen'] as Json? : null;
+    if (chosen != null) {
+      if (chosen['what'] == 'folder') {
+        setBackupFolder(chosen['path'] as String);
+      } else {
+        chosenBackup = chosen['path'] as String;
+      }
+    }
+    notifyListeners();
+    return refused == null ? reply : null;
+  }
+
   /// Looks for a newer release now.
   void checkForUpdate() => _askUpdate({'cmd': 'check'});
 
@@ -905,6 +1072,8 @@ class Session extends ChangeNotifier {
     _dailyTimer = null;
     _castTimer?.cancel();
     _castTimer = null;
+    _chooseTimer?.cancel();
+    _chooseTimer = null;
     _timer?.cancel();
     _timer = null;
     _ring?.cancel();

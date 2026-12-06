@@ -37,6 +37,9 @@ Casting
   or Nest speaker on your network, a few seconds behind. If Windows asks, allow
   Shackline on private networks. The audio crosses your network unencrypted.
 
+Settings > Backup and restore saves your settings to a file in a folder you
+choose, by hand or by itself, and puts them back. Your password is never in it.
+
 What you hear and what you send is recorded in Shackline-recordings in your user
 folder (the newest 50). Settings can change that or turn it off.
 

@@ -2021,7 +2021,7 @@ dependencies = [
 
 [[package]]
 name = "shackline-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "ctrlc",
  "rpassword",
@@ -2032,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "shackline-codec"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "sha2 0.11.3",
  "shackline-core",
@@ -2041,7 +2041,7 @@ dependencies = [
 
 [[package]]
 name = "shackline-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "digest_auth",
  "tungstenite",
@@ -2051,7 +2051,7 @@ dependencies = [
 
 [[package]]
 name = "shackline-engine"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "chrono",
  "cpal",
@@ -2066,11 +2066,12 @@ dependencies = [
  "shackline-updater",
  "ureq",
  "uuid",
+ "windows",
 ]
 
 [[package]]
 name = "shackline-updater"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.3.4",

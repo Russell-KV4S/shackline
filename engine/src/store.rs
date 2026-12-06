@@ -7,7 +7,7 @@ use std::{env, fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::library;
+use crate::{backup, library};
 
 /// Set by tests, so that they leave the user's settings and passwords alone.
 const TEST_FOLDER: &str = "SHACKLINE_DATA_DIR";
@@ -50,6 +50,10 @@ pub struct Settings {
     pub timeout: u32,
     /// The user has turned scanning off: only the group chosen to transmit on is heard.
     pub no_scan: bool,
+    /// A backup is kept up to date as the settings change.
+    pub auto_backup: bool,
+    /// Where backups go; empty for the usual folder.
+    pub backup_folder: String,
 }
 
 /// The transmit time-out unless another is chosen, and the range of choice.
@@ -119,7 +123,9 @@ pub fn save(settings: &Settings) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, serde_json::to_vec_pretty(settings)?)
+    fs::write(path, serde_json::to_vec_pretty(settings)?)?;
+    backup::saved(settings);
+    Ok(())
 }
 
 pub fn testing() -> bool {

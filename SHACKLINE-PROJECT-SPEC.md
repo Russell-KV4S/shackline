@@ -29,6 +29,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Colour themes, following the system by default (section 11) | yes, from release 0.1.2 (5 December) | yes: screen tests, contrast checked, screenshots of each theme from the test renderer; **not looked at in the real window** | not applicable |
 | Selectable time-out up to 180 s, with a countdown on the talk button | yes, from release 0.1.3 (5 December) | yes: against the stand-in server (stopping tried at 5 s; the 180 s figure by a unit test) and screen tests | **no** |
 | Turning scanning of talkgroups off (section 6) | yes, from release 0.1.4 (5 December) | yes: against the stand-in server and screen tests | **no** |
+| Backup and restore of settings, by hand or automatic, in a chosen folder (section 7e) | yes, from release 0.1.7 (5 December) | yes: engine, screen and stand-in server tests; the system's folder and file windows were opened and answered by a script; **the section has not been looked at in the real window** | not applicable |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -209,6 +210,17 @@ Modelled on the casting in the owner's NodeX app, its zero-registration mode. No
 - Casting carries on over a new login (talkgroup change) and ends on disconnecting, closing, a failed connection, another app taking the device, or 20 s without an answer from it.
 - Code: `engine/src/cast/`, `app/lib/cast.dart`.
 
+## 7e. Backup and restore
+
+**Settings > Backup and restore.** A backup is a JSON file holding the settings (`settings.json`) and the version and time it was written. **No password is in it**: passwords are only ever in the secure store. Recordings, the callsign list and the codec are not in it either. It does hold the DMR ID, callsign and talkgroups.
+
+- The folder is `Shackline-backups` in the user folder unless another is chosen, in the system's folder window (`engine/src/pick.rs`; Windows only so far).
+- **Back up now** writes a new `Shackline-settings-<date>-<time>.json`; none is written over.
+- **Back up by itself** keeps `Shackline-settings-automatic-<computer>.json` up to date each time settings are saved. It writes nothing before the first login. When it is turned on, or the folder changed, a different one already there is first copied to `…-previous-…`. A failure is shown in the section and logged.
+- **Restore** lists the newest 8 backups in the folder, or takes another file, and says what will happen before doing it. It disconnects, copies the present settings to `…-before-restore-…`, and replaces them. This computer's backup folder and automatic choice stay. For the same DMR ID, whether the password is remembered stays too; for another ID the password saved for the old one is removed, as when logging in with another. If the backup keeps fewer recordings, the oldest are deleted, which the question says.
+- A file is refused if it is not a backup, is over 64 KB, or comes from a later form of the file. Values out of range are dropped or held to range.
+- Code: `engine/src/backup.rs`.
+
 ## 8. The codec and releases
 
 Shackline holds none of ETSI's code, as source or compiled (since 4 December 2026). It is built on each user's computer and loaded while the program runs.
@@ -239,18 +251,18 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 
 | Command | What it shows |
 |---|---|
-| `cargo test` | Message parsing, text decoding, voice block layout, control bits, call handling, individual calls, transmission, typed commands, resampler |
+| `cargo test` | Message parsing, text decoding, voice block layout, control bits, call handling, individual calls, transmission, typed commands, resampler, settings backups |
 | `python -I tests\call_test.py <shackline.exe> <reference folder>` | 60 checks of individual calls, with the stand-in server as the other station |
 | `cargo test -p shackline-codec -- --ignored identical` | Coder and decoder identical to ETSI's programs, run together and after reset (needs `SHACKLINE_TEST_PCM`, `_SER`, `_OUT`) |
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 110 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 123 checks of the app's C interface against the stand-in server |
 | `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
 | `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
-| `flutter test` (in `app`) | 44 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 47 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first.
 
@@ -283,12 +295,13 @@ The voice test needs the reference programs and encoded speech made by `codec-te
 
 ### Engine interface
 
-The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice`, `tx_update`, `tx_cast` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
+The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice`, `tx_update`, `tx_cast`, `tx_backup` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
 
 - Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`), and `mute` (`on`), which works connected or not.
 - `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
 - `tx_update`: `{"cmd": "status" | "check" | "auto" (on) | "download" | "restart"}` gives `version`, `busy` (`checking`, `downloading`), `problem`, `newer` (`version`, `page`), `checked`, `ready`, `installable`, `auto`. After `restart` succeeds the interface must end the program.
 - `tx_cast`: `{"cmd": "status" | "search" | "start" (address, port, name) | "stop" | "here" (on)}` gives `searching`, `devices` (`name`, `model`, `address`, `port`), `state` (`off`, `connecting`, `casting`), `device`, `here`, `problem`.
+- `tx_backup`: `{"cmd": "status" | "auto" (on) | "folder" (path; empty for the usual one) | "browse" (what: `folder` or `file`) | "now" | "look" (path) | "restore" (path)}` gives `folder`, `usual`, `auto`, `choosing`, `chosen` (`what`, `path`; told once), `problem`, `backups`; `now` adds `written`, `look` adds `found` (with `forgets`, `deletes`, `keeps`), `restore` adds `before` and closes any connection. `tx_load` gives `auto_backup` and `backup_folder`.
 - `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
 - `tx_start` takes `id`, `essid` (0 for none), `password`, `groups`, `talk` and `remember`; `tx_load` gives them back as saved.
 - `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`), `timeout` (seconds, held to 5 to 180), `scan` (applied at once; `tx_load` gives it back as `no_scan`).
@@ -302,7 +315,7 @@ The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_co
 - Left menu (hideable; remembered): talkgroups, add, call a station; at its foot **Settings** and **Disconnect**. Below 820 pixels wide it opens over the screen. Leaving a talkgroup asks first, because it restarts the connection.
 - Middle: a banner for who is speaking or the state of a call, "Last heard" with the engine's log behind a second tab, and the talk bar (dark when ready, red only on air). Clicking a station puts its ID in the call box; the speech-bubble button on a row starts a message to it.
 - Right: message panel (hideable; remembered). Send to a station or talkgroup, reply, delivery state. It shares the width when the middle keeps at least 460 pixels, otherwise it covers the screen. Messages are kept only while the program runs.
-- Settings screen: **Support Shackline** (first: a short description and Buy Me a Coffee's own button, which opens the author's page in the computer's browser; the image is theirs, not under the GPL), **Login** (ID, network, talkgroups, password, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Recordings** (save on or off, how many to keep, space used, folder, open), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
+- Settings screen: **Support Shackline** (first: a short description and Buy Me a Coffee's own button, which opens the author's page in the computer's browser; the image is theirs, not under the GPL), **Login** (ID, network, talkgroups, password, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Backup and restore** (section 7e), **Recordings** (save on or off, how many to keep, space used, folder, open), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
 - On startup the app connects by itself when the ID is saved and the password is remembered; otherwise, or if the login is refused, it shows the login screen. Connecting transmits nothing.
 
 - Where the list knows an ID, the callsign is shown in its place (receiving banner, call titles, last heard, messages, talk button), with name and ID beneath. Stations can be called or written to by callsign; where a callsign has several IDs the user picks one. With no callsign typed, the user's own is taken from the list.

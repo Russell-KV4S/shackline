@@ -36,6 +36,22 @@ void main() {
     expect(engine.prefer({'theme': 'Not A Name'}), contains('error'));
     expect(engine.prefer({'theme': 'system'}), containsPair('ok', true));
     expect(engine.load(), containsPair('theme', ''));
+    // A backup is written where chosen, and restored.
+    final folder = '${Platform.environment['SHACKLINE_DATA_DIR']}${Platform.pathSeparator}chosen';
+    expect(engine.backup({'cmd': 'folder', 'path': 'not a whole path'}), contains('error'));
+    expect(engine.backup({'cmd': 'folder', 'path': folder}), containsPair('usual', false));
+    expect(engine.prefer({'theme': 'nord'}), containsPair('ok', true));
+    final written = engine.backup({'cmd': 'now'})['written'] as String;
+    expect(File(written).readAsStringSync().toLowerCase(), isNot(contains('password')));
+    expect(engine.prefer({'theme': 'dracula'}), containsPair('ok', true));
+    expect(engine.backup({'cmd': 'look', 'path': written})['found'], containsPair('forgets', null));
+    expect(engine.backup({'cmd': 'restore', 'path': written}), containsPair('usual', false));
+    expect(engine.load(), containsPair('theme', 'nord'));
+    expect(engine.backup({'cmd': 'status'})['backups'], isNotEmpty);
+    expect(engine.backup({'cmd': 'restore', 'path': '$folder${Platform.pathSeparator}none.json'}), contains('error'));
+    expect(engine.backup({'cmd': 'folder', 'path': ''}), containsPair('usual', true));
+    expect(engine.prefer({'theme': 'system'}), containsPair('ok', true));
+
     expect(engine.voice({'cmd': 'status'}), containsPair('busy', null));
     expect(engine.recordings({'cmd': 'status'}), containsPair('playing', null));
     expect(engine.cast({'cmd': 'status'}), containsPair('state', 'off'));

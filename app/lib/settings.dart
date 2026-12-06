@@ -56,7 +56,12 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    session.chosenBackup = null;
     session.addListener(_watch);
+    // Not while the screen is still being built: asking tells the whole app.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) session.refreshBackups();
+    });
   }
 
   @override
@@ -69,6 +74,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// A call must not ring unseen behind this screen.
   void _watch() {
+    final chosen = session.chosenBackup;
+    if (chosen != null) {
+      session.chosenBackup = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _restore(chosen);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
     if (session.call.phase != Phase.incoming) return;
     final route = ModalRoute.of(context);
     if (route != null && route.isCurrent) Navigator.pop(context);
@@ -99,6 +112,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   _section('Appearance', _appearance()),
                   _section('Recordings', _recordings()),
                   _section('Callsigns', _callsigns()),
+                  _section('Backup and restore', _backup()),
                   _section('Updates', _updates()),
                   _section('About', [
                     Text('Shackline is an independent program that works with FreeSTAR TetraX. It is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack.'),
@@ -394,6 +408,120 @@ class _SettingsPageState extends State<SettingsPage> {
         alignment: Alignment.centerLeft,
         child: OutlinedButton(onPressed: busy ? null : () => session.importList(_file.text), child: const Text('Import file')),
       ),
+    ];
+  }
+
+  static String _moment(DateTime t) => '${_date(t)} ${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'.padLeft(2, '0')}';
+
+  static String _kind(BackupFile f) => switch (f.kind) {
+        'automatic' => 'Automatic',
+        'previous' => 'Earlier automatic',
+        'before-restore' => 'From before a restore',
+        _ => 'By hand',
+      };
+
+  static String _holds(BackupFile f) {
+    if (f.id == 0) return 'No login';
+    return ['ID ${f.id}', if (f.callsign.isNotEmpty) f.callsign, if (f.groups.isNotEmpty) 'talkgroups ${f.groups.join(', ')}'].join(' · ');
+  }
+
+  /// Says what a restore will do, and does it if agreed.
+  Future<void> _restore(String path) async {
+    final found = session.lookAtBackup(path);
+    if (found == null) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Restore these settings?'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              Text('Saved ${_moment(found.saved)} by Shackline ${found.version}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(_holds(found)),
+              const Text('Your present settings are replaced. A copy of them is put in the backup folder first.'),
+              const Text('Passwords are not in a backup. You will be asked for yours if this computer has not saved it.'),
+              if (session.open) const Text('Shackline disconnects first.'),
+              if (found.forgets != null) Text('This is for another login, so the password saved for ${found.forgets} is removed.'),
+              if (found.deletes > 0) Text('The backup keeps ${found.keeps} recordings, so the oldest ${found.deletes} will be deleted.', style: TextStyle(color: context.colours.red)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(key: const Key('restore-yes'), onPressed: () => Navigator.pop(context, true), child: const Text('Restore')),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    if (session.restoreBackup(path)) _callsign.text = session.callsign;
+  }
+
+  List<Widget> _backup() {
+    final b = session.backups;
+    final soft = TextStyle(color: context.colours.soft, fontSize: 12);
+    // Restoring disconnects, which is not to happen in the middle of something.
+    final free = !b.choosing && !session.engaged;
+    return [
+      const Text('Saves your settings to a file: login ID and talkgroups, talk button, appearance and the rest. Your password is never in it, and nor are your recordings or the callsign list.'),
+      if (b.folder.isNotEmpty) SelectableText(b.folder, style: mono.copyWith(fontSize: 12, color: context.colours.soft)),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton(key: const Key('backup-choose'), onPressed: b.choosing ? null : () => session.chooseBackup(file: false), child: const Text('Choose folder…')),
+          if (!b.usual) TextButton(onPressed: b.choosing ? null : () => session.setBackupFolder(''), child: const Text('Use the usual folder')),
+        ],
+      ),
+      if (b.choosing) const Text('Choose in the window that has opened.', style: TextStyle(fontWeight: FontWeight.w600)),
+      SwitchListTile(
+        key: const Key('backup-auto'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Back up by itself', style: TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: Text(session.id == 0 ? 'Keeps a backup in that folder up to date, from your first login' : 'Keeps a backup in that folder up to date as you change settings', style: soft),
+        value: b.auto,
+        onChanged: session.setBackupAuto,
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(key: const Key('backup-now'), onPressed: session.backUpNow, child: const Text('Back up now')),
+      ),
+      if (b.note != null) SelectableText(b.note!, style: const TextStyle(fontWeight: FontWeight.w600)),
+      if (b.problem != null) Text('That did not work: ${b.problem}', style: TextStyle(color: context.colours.red)),
+      const Text('Restore', style: TextStyle(fontWeight: FontWeight.w700)),
+      if (b.files.isEmpty) const Text('No backups in that folder yet.'),
+      for (final f in b.files)
+        Row(
+          spacing: 12,
+          children: [
+            Expanded(
+              child: Tooltip(
+                message: f.name,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${_moment(f.saved)} · ${_kind(f)}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                    Text(_holds(f), style: soft),
+                  ],
+                ),
+              ),
+            ),
+            OutlinedButton(key: Key('restore-${f.name}'), onPressed: free ? () => _restore(f.path) : null, child: const Text('Restore')),
+          ],
+        ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          key: const Key('backup-file'),
+          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+          onPressed: free ? () => session.chooseBackup(file: true) : null,
+          child: const Text('Restore from another file…'),
+        ),
+      ),
+      if (session.engaged) Text('Restoring waits until you are off the air and out of any call.', style: soft),
     ];
   }
 

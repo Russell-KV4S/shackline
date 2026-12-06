@@ -1,6 +1,6 @@
 [package]
 name = "shackline-engine"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 publish = false
 
@@ -21,3 +21,7 @@ serde_json = "1.0.154"
 keyring = "4.2.0"
 mdns-sd = "0.22.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+# The system's own window for choosing a folder or a file. Already built for the audio.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
