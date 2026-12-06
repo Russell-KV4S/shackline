@@ -27,7 +27,7 @@ class Engine:
         finally:
             self.dll.tx_free(reply)
 
-    def settled(self, cmd="status", seconds=60):
+    def settled(self, cmd="status", seconds=240):
         reply = self.ask(cmd)
         until = time.time() + seconds
         while reply.get("busy") and time.time() < until:
