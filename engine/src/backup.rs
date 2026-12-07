@@ -103,18 +103,32 @@ fn now() -> u64 {
 
 /// What goes in a file. Where this computer keeps its backups is its own affair.
 fn portable(settings: &Settings) -> Settings {
-    Settings { auto_backup: false, backup_folder: String::new(), ..settings.clone() }
+    Settings { auto_backup: false, backup_folder: String::new(), remember: false, ..settings.clone() }
 }
 
 /// Writes all of it or none: a half-written file never takes a good one's place.
 fn write(path: &Path, settings: &Settings) -> io::Result<()> {
+    use std::io::Write;
     let file = File { shackline_backup: FORM, version: env!("CARGO_PKG_VERSION").into(), saved: now(), settings: portable(settings) };
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let part = path.with_extension("part");
-    fs::write(&part, serde_json::to_vec_pretty(&file)?)?;
-    fs::rename(&part, path).inspect_err(|_| {
+    let part = path.with_extension(format!("part.{}", std::process::id()));
+    let data = serde_json::to_vec_pretty(&file)?;
+    {
+        let mut f = fs::File::create(&part)?;
+        f.write_all(&data)?;
+        f.sync_all()?;
+    }
+    let mut result = fs::rename(&part, path);
+    for wait in 1..=5 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15 * wait));
+        result = fs::rename(&part, path);
+    }
+    result.inspect_err(|_| {
         let _ = fs::remove_file(&part);
     })
 }
@@ -174,9 +188,11 @@ pub fn set_aside(settings: &Settings) -> Result<(), String> {
     let _one = problem_lock();
     let folder = folder(settings)?;
     let kept = folder.join(kept_name(AUTOMATIC));
-    if read(&kept).is_ok_and(|b| b.settings != portable(settings)) {
+    if let Ok(existing) = read(&kept)
+        && existing.settings != portable(settings)
+    {
         let aside = folder.join(kept_name(PREVIOUS));
-        fs::copy(&kept, &aside).map_err(|e| said(&aside, e))?;
+        write(&aside, &existing.settings).map_err(|e| said(&aside, e))?;
     }
     Ok(())
 }
@@ -222,13 +238,18 @@ fn checked(mut s: Settings) -> Result<Settings, &'static str> {
 }
 
 pub fn read(path: &Path) -> Result<Backup, String> {
+    use std::io::Read;
     let refused = |why: &str| format!("{}: {why}", path.display());
-    let about = fs::metadata(path).map_err(|e| refused(&e.to_string()))?;
-    if !about.is_file() || about.len() > LARGEST {
+    let file_handle = fs::File::open(path).map_err(|e| refused(&e.to_string()))?;
+    let mut data = Vec::new();
+    file_handle.take(LARGEST + 1).read_to_end(&mut data).map_err(|e| refused(&e.to_string()))?;
+    if data.len() as u64 > LARGEST {
         return Err(refused("not a Shackline backup"));
     }
-    let data = fs::read(path).map_err(|e| refused(&e.to_string()))?;
     let file: File = serde_json::from_slice(&data).map_err(|_| refused("not a Shackline backup"))?;
+    if file.shackline_backup == 0 {
+        return Err(refused("not a Shackline backup"));
+    }
     if file.shackline_backup != FORM {
         return Err(refused("made by a newer Shackline; update this one first"));
     }

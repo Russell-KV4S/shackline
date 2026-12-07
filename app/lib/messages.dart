@@ -145,7 +145,7 @@ class MessagePanel extends StatelessWidget {
               ? Text('In a form Shackline cannot read. The log shows its contents.', style: TextStyle(color: context.colours.soft, fontStyle: FontStyle.italic))
               : Text(m.text!),
           if (state != null) Text(state, style: TextStyle(fontSize: 12, color: m.state == TextState.failed ? context.colours.red : context.colours.soft)),
-          if (!m.mine && m.other != 0)
+          if (!m.mine && (m.group ? m.to : m.other) != 0)
             Align(
               alignment: Alignment.centerRight,
               child: InkWell(
@@ -188,33 +188,43 @@ class MessagePanel extends StatelessWidget {
               'While this panel is open Shackline asks the server about these once a minute. Nothing is sent on air.',
           child: Text(session.online ? 'Recent stations' : 'Recent stations (connect to see who is on)', style: soft),
         ),
-        for (final i in ids)
-          Material(
-            color: context.colours.page,
-            shape: Border(bottom: BorderSide(color: context.colours.rule)),
-            child: InkWell(
-              key: Key('recent-$i'),
-              onTap: () => compose.address(i, group: false),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    PresenceMark(session.isOn(i)),
-                    Flexible(child: Text(session.label(i), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
-                    Expanded(
-                      child: Text(
-                        [if (session.who(i)?.name case final n? when n.isNotEmpty) n, if (session.label(i) != '$i') '$i'].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: soft,
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 160),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final i in ids)
+                  Material(
+                    color: context.colours.page,
+                    shape: Border(bottom: BorderSide(color: context.colours.rule)),
+                    child: InkWell(
+                      key: Key('recent-$i'),
+                      onTap: () => compose.address(i, group: false),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Row(
+                          spacing: 8,
+                          children: [
+                            PresenceMark(session.isOn(i)),
+                            Flexible(child: Text(session.label(i), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
+                            Expanded(
+                              child: Text(
+                                [if (session.who(i)?.name case final n? when n.isNotEmpty) n, if (session.label(i) != '$i') '$i'].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: soft,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ],
-                ),
-              ),
+                  ),
+              ],
             ),
           ),
+        ),
       ],
     );
   }

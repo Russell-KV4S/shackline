@@ -2,7 +2,8 @@
 //! is off, and the volume 100%, until the user chooses otherwise; then the sound
 //! passes through untouched.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use shackline_core::voice::SAMPLE_RATE;
 
@@ -18,12 +19,11 @@ pub const GATE: u32 = 2;
 pub const LEVEL: u32 = 4;
 const ALL: u32 = RUMBLE | GATE | LEVEL;
 
-static VOLUME: AtomicU32 = AtomicU32::new(USUAL);
-static OPTIONS: AtomicU32 = AtomicU32::new(0);
+static SETTINGS: AtomicU64 = AtomicU64::new(USUAL as u64);
 
 pub fn set(volume: u32, options: u32) {
-    VOLUME.store(volume.min(LOUDEST), Ordering::Relaxed);
-    OPTIONS.store(options & ALL, Ordering::Relaxed);
+    let packed = (u64::from(options & ALL) << 32) | u64::from(volume.min(LOUDEST));
+    SETTINGS.store(packed, Ordering::Relaxed);
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -34,7 +34,8 @@ pub struct Params {
 
 impl Params {
     pub fn now() -> Self {
-        Params { gain: VOLUME.load(Ordering::Relaxed) as f32 / 100.0, options: OPTIONS.load(Ordering::Relaxed) }
+        let packed = SETTINGS.load(Ordering::Relaxed);
+        Params { gain: (packed as u32) as f32 / 100.0, options: (packed >> 32) as u32 }
     }
 
     fn untouched(self) -> bool {
@@ -51,7 +52,7 @@ pub struct Processor {
     // High-pass filter state (a second order section, transposed direct form 2).
     z: [f32; 2],
     // Gate
-    peak: f32,
+    hold: usize,
     open: bool,
     gate: f32,
     // Levelling
@@ -61,8 +62,27 @@ pub struct Processor {
 
 impl Default for Processor {
     fn default() -> Self {
-        Processor { z: [0.0; 2], peak: 0.0, open: false, gate: 1.0, power: 0.0, level: 1.0 }
+        Processor { z: [0.0; 2], hold: 0, open: false, gate: 0.0, power: TARGET * TARGET, level: 1.0 }
     }
+}
+
+struct Coeffs {
+    b: [f32; 3],
+    a: [f32; 2],
+    rise: f32,
+    fall: f32,
+    power_rise: f32,
+    power_fall: f32,
+    more: f32,
+    less: f32,
+}
+
+fn coeffs() -> &'static Coeffs {
+    static COEFFS: OnceLock<Coeffs> = OnceLock::new();
+    COEFFS.get_or_init(|| {
+        let (b, a) = high_pass();
+        Coeffs { b, a, rise: step(0.004), fall: step(0.12), power_rise: step(0.03), power_fall: step(0.35), more: step(0.8), less: step(0.03) }
+    })
 }
 
 /// A second order Butterworth high-pass at 120 Hz, for 8 kHz.
@@ -76,48 +96,66 @@ fn high_pass() -> ([f32; 3], [f32; 2]) {
 
 const OPEN_AT: f32 = 0.012; // about -38 dB of full scale
 const CLOSE_AT: f32 = 0.007;
+const HOLD_SAMPLES: usize = (SAMPLE_RATE as usize * 60) / 1000;
 const TARGET: f32 = 0.12; // the speech level aimed at, as an average (about -18 dB)
 const FLOOR: f32 = 0.004; // quieter than this is not speech, and is not raised
+
+fn flush_subnormal(v: f32) -> f32 {
+    if v.abs() < 1e-15 { 0.0 } else { v }
+}
 
 impl Processor {
     pub fn run(&mut self, samples: &mut [i16], p: Params) {
         if p.untouched() {
+            *self = Self::default();
             return;
         }
-        let (b, a) = high_pass();
-        let (rise, fall) = (step(0.004), step(0.12));
-        let decay = (-1.0 / (0.06 * SAMPLE_RATE as f32)).exp();
-        let power_step = step(0.35);
-        let (more, less) = (step(0.8), step(0.03));
+        let c = coeffs();
         for s in samples {
             let mut x = f32::from(*s) / 32768.0 * p.gain;
             if p.options & RUMBLE != 0 {
-                let y = b[0] * x + self.z[0];
-                self.z[0] = b[1] * x - a[0] * y + self.z[1];
-                self.z[1] = b[2] * x - a[1] * y;
+                let y = c.b[0] * x + self.z[0];
+                self.z[0] = flush_subnormal(c.b[1] * x - c.a[0] * y + self.z[1]);
+                self.z[1] = flush_subnormal(c.b[2] * x - c.a[1] * y);
                 x = y;
+            } else {
+                self.z = [0.0; 2];
             }
             if p.options & GATE != 0 {
-                self.peak = (self.peak * decay).max(x.abs());
-                if self.open && self.peak < CLOSE_AT {
-                    self.open = false;
-                } else if !self.open && self.peak > OPEN_AT {
+                let abs_x = x.abs();
+                if abs_x > OPEN_AT {
                     self.open = true;
+                    self.hold = HOLD_SAMPLES;
+                } else if self.open {
+                    if abs_x > CLOSE_AT {
+                        self.hold = HOLD_SAMPLES;
+                    } else if self.hold > 0 {
+                        self.hold -= 1;
+                    } else {
+                        self.open = false;
+                    }
                 }
                 let target = if self.open { 1.0 } else { 0.0 };
-                self.gate += (target - self.gate) * if target > self.gate { rise } else { fall };
+                self.gate = flush_subnormal(self.gate + (target - self.gate) * if target > self.gate { c.rise } else { c.fall });
                 x *= self.gate;
             } else {
-                self.gate = 1.0;
+                self.open = false;
+                self.hold = 0;
+                self.gate = 0.0;
             }
             if p.options & LEVEL != 0 {
-                self.power += (x * x - self.power) * power_step;
+                let sq = x * x;
+                let step = if sq > self.power { c.power_rise } else { c.power_fall };
+                self.power = flush_subnormal(self.power + (sq - self.power) * step);
                 let rms = self.power.sqrt();
                 if rms > FLOOR {
                     let wanted = (TARGET / rms).clamp(0.5, 4.0);
-                    self.level += (wanted - self.level) * if wanted > self.level { more } else { less };
+                    self.level += (wanted - self.level) * if wanted > self.level { c.more } else { c.less };
                 }
                 x *= self.level;
+            } else {
+                self.power = TARGET * TARGET;
+                self.level = 1.0;
             }
             // A soft limit, so that nothing is cut off hard.
             let m = x.abs();
@@ -181,6 +219,7 @@ mod tests {
         let mut p = Processor::default();
         let mut hiss = tone(2500.0, 0.004, 4000);
         p.run(&mut hiss, with(GATE, 1.0));
+        assert!(hiss[..100].iter().all(|&v| v == 0));
         assert!(rms(&hiss[2000..]) < 0.0003);
         let mut speech = tone(800.0, 0.3, 4000);
         p.run(&mut speech, with(GATE, 1.0));

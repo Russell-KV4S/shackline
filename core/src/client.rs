@@ -10,12 +10,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::error::{ProtocolError, SubProtocolError};
 use tungstenite::http::HeaderValue;
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Error as WsError, HandshakeError, Message as Ws};
 use url::Url;
 
 use crate::proto::{self, CallId, Message};
-use crate::{clean, hex, is_this_computer, sds};
+use crate::{clean, hex_limit, is_this_computer, sds};
 
 const USER_AGENT: &str = concat!("shackline-terminal/", env!("CARGO_PKG_VERSION"));
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -119,19 +120,26 @@ fn discover(config: &Config, log: &mut dyn FnMut(String)) -> Result<Url, Failure
 
     let mut response = get(None)?;
     if response.status().as_u16() == 401 {
-        let challenge = response
-            .headers()
-            .get("www-authenticate")
-            .and_then(|v| v.to_str().ok())
+        let mut first = None;
+        let mut found = None;
+        for s in response.headers().get_all("www-authenticate").iter().filter_map(|v| v.to_str().ok()) {
+            first.get_or_insert(s);
+            if s.trim_start().get(..6).is_some_and(|p| p.eq_ignore_ascii_case("digest")) {
+                found = Some(s);
+                break;
+            }
+        }
+        let challenge = found
+            .or(first)
             .ok_or_else(|| Failure::Fatal("server asked for a login but sent no challenge".into()))?
             .to_string();
         let mut prompt = digest_auth::parse(&challenge)
-            .map_err(|e| Failure::Fatal(format!("login challenge not understood ({e}): {}", clean(&challenge))))?;
+            .map_err(|e| Failure::Fatal(format!("login challenge not understood ({}): {}", clean(&e.to_string()), clean(&challenge))))?;
         log(format!("login challenge: realm \"{}\"", clean(&prompt.realm)));
         let context = digest_auth::AuthContext::new(config.login_name(), config.password.clone(), url.path().to_string());
         let answer = prompt
             .respond(&context)
-            .map_err(|e| Failure::Fatal(format!("cannot answer login challenge: {e}")))?
+            .map_err(|e| Failure::Fatal(format!("cannot answer login challenge: {}", clean(&e.to_string()))))?
             .to_string();
         response = get(Some(&answer))?;
         if response.status().as_u16() == 401 {
@@ -144,7 +152,7 @@ fn discover(config: &Config, log: &mut dyn FnMut(String)) -> Result<Url, Failure
     }
 
     let status = response.status().as_u16();
-    let body = response.body_mut().read_to_string().unwrap_or_default();
+    let body = response.body_mut().with_config().limit(8192).read_to_string().unwrap_or_default();
     let shown: String = clean(body.trim()).chars().take(200).collect();
     match status {
         200 => {}
@@ -156,11 +164,19 @@ fn discover(config: &Config, log: &mut dyn FnMut(String)) -> Result<Url, Failure
         _ => return Err(Failure::Retry(format!("server answered HTTP {status} {shown}"))),
     }
 
+    socket_url(&base, &body)
+}
+
+fn socket_url(base: &Url, body: &str) -> Result<Url, Failure> {
     let path = body.trim();
-    if !path.starts_with('/') || path.starts_with("//") || path.contains(char::is_whitespace) {
+    let shown: String = clean(path).chars().take(200).collect();
+    if !path.starts_with('/') || path.starts_with("//") || path.contains('\\') || path.contains(char::is_whitespace) {
         return Err(Failure::Retry(format!("unexpected login reply: {shown}")));
     }
     let mut socket = base.join(path).map_err(|e| Failure::Retry(e.to_string()))?;
+    if socket.origin() != base.origin() {
+        return Err(Failure::Retry(format!("unexpected login reply: {shown}")));
+    }
     let scheme = if base.scheme() == "https" { "wss" } else { "ws" };
     socket.set_scheme(scheme).map_err(|_| Failure::Fatal("bad server address".into()))?;
     Ok(socket)
@@ -177,7 +193,16 @@ fn set_nonblocking(socket: &Socket, on: bool) -> std::io::Result<()> {
     }
 }
 
-fn open(url: &Url, subprotocol: &mut bool) -> Result<Socket, Failure> {
+fn set_shutdown_timeout(socket: &Socket) {
+    let short = Some(Duration::from_secs(2));
+    let _ = match socket.get_ref() {
+        MaybeTlsStream::Plain(s) => s.set_write_timeout(short),
+        MaybeTlsStream::Rustls(s) => s.sock.set_write_timeout(short),
+        _ => Ok(()),
+    };
+}
+
+fn open(url: &Url, subprotocol: &mut bool, stop: &AtomicBool) -> Result<Socket, Failure> {
     let retry = |m: String| Failure::Retry(m);
     let host = url.host_str().ok_or_else(|| retry("no host".into()))?;
     let port = url.port_or_known_default().unwrap_or(443);
@@ -185,10 +210,20 @@ fn open(url: &Url, subprotocol: &mut bool) -> Result<Socket, Failure> {
         .to_socket_addrs()
         .map_err(|e| retry(format!("cannot look up {host}: {e}")))?;
     let mut last = "no address".to_string();
-    let tcp = addresses
-        .into_iter()
-        .find_map(|a| TcpStream::connect_timeout(&a, CONNECT_TIMEOUT).map_err(|e| last = e.to_string()).ok())
-        .ok_or_else(|| retry(format!("cannot connect: {last}")))?;
+    let mut found = None;
+    for addr in addresses {
+        if stop.load(Ordering::Relaxed) {
+            return Err(retry("stopped".into()));
+        }
+        match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
+            Ok(s) => {
+                found = Some(s);
+                break;
+            }
+            Err(e) => last = e.to_string(),
+        }
+    }
+    let tcp = found.ok_or_else(|| retry(format!("cannot connect: {last}")))?;
     // The long read timeout covers the handshakes; afterwards the socket does not block.
     let setup = |s: &TcpStream| -> std::io::Result<()> {
         s.set_nodelay(true)?;
@@ -206,7 +241,8 @@ fn open(url: &Url, subprotocol: &mut bool) -> Result<Socket, Failure> {
         headers.insert("Sec-WebSocket-Protocol", HeaderValue::from_static("brew"));
     }
 
-    match tungstenite::client_tls(request, tcp) {
+    let ws_config = WebSocketConfig::default().max_frame_size(Some(256 * 1024)).max_message_size(Some(256 * 1024));
+    match tungstenite::client_tls_with_config(request, tcp, Some(ws_config), None) {
         Ok((socket, _)) => {
             set_nonblocking(&socket, true).map_err(|e| retry(e.to_string()))?;
             Ok(socket)
@@ -234,10 +270,25 @@ mod tests {
     #[ignore]
     fn secure_websocket_rejects_untrusted_certificate() {
         let url = Url::parse(&std::env::var("SHACKLINE_TEST_WSS").unwrap()).unwrap();
-        match open(&url, &mut true) {
+        let stop = AtomicBool::new(false);
+        match open(&url, &mut true, &stop) {
             Err(Failure::Retry(why)) => assert!(why.contains("certificate"), "{why}"),
             other => panic!("expected a certificate error, got {:?}", other.map(|_| ())),
         }
+    }
+
+    #[test]
+    fn hex_and_hex_limit_format_cleanly() {
+        assert_eq!(crate::hex(&[0x0a, 0xff, 0x00]), "0a ff 00");
+        assert_eq!(hex_limit(&[1, 2, 3, 4], 2), "01 02 … (4 bytes)");
+    }
+
+    #[test]
+    fn discover_rejects_backslash_host_hijack() {
+        let base = Url::parse("https://tetra.freestar.network/brew/").unwrap();
+        assert!(socket_url(&base, "/brew/1234").is_ok());
+        assert!(socket_url(&base, r"/\attacker.example/ws").is_err());
+        assert!(socket_url(&base, "//attacker.example/ws").is_err());
     }
 }
 
@@ -252,10 +303,10 @@ struct Session {
 
 impl Session {
     /// Describes a message and returns any reply that is due.
-    fn handle(&mut self, message: Message, stats: &mut Stats, log: &mut dyn FnMut(String)) -> Option<Vec<u8>> {
+    fn handle(&mut self, message: &Message, stats: &mut Stats, log: &mut dyn FnMut(String)) -> Option<Vec<u8>> {
         use proto::{short_id, state_name};
         match message {
-            Message::Subscriber { kind: proto::SUB_DEREGISTER, issi, .. } if issi == self.issi => {
+            Message::Subscriber { kind: proto::SUB_DEREGISTER, issi, .. } if *issi == self.issi => {
                 log(format!("WARNING: the server deregistered your ID {issi}. Calls and talkgroups will probably stop arriving."));
                 log("  It may be in use on another radio or app. Close that one, then restart this program.".into());
             }
@@ -263,57 +314,60 @@ impl Session {
                 log(format!("subscriber message type {kind} for {issi}, groups {groups:?}"));
             }
             Message::GroupTx { call, source, group, priority } => {
-                log(format!("group {group}: {source} transmitting (priority {priority}, call {})", short_id(&call)));
+                log(format!("group {group}: {source} transmitting (priority {priority}, call {})", short_id(call)));
             }
             Message::CallEnd { call, state, cause } => {
-                let frames = self.voice.remove(&call).unwrap_or(0);
-                self.short.remove(&call);
-                log(format!("{} (cause {cause}, {frames} voice frames, call {})", state_name(state), short_id(&call)));
+                let frames = self.voice.remove(call).unwrap_or(0);
+                self.short.remove(call);
+                log(format!("{} (cause {cause}, {frames} voice frames, call {})", state_name(*state), short_id(call)));
             }
             Message::CallSetup { call, state, source, destination, number, duplex, .. } => {
-                let kind = if duplex { "full duplex" } else { "half duplex" };
+                let kind = if *duplex { "full duplex" } else { "half duplex" };
                 log(format!(
                     "{}: {source} to {destination} \"{number}\", {kind}, call {}",
-                    state_name(state),
-                    short_id(&call)
+                    state_name(*state),
+                    short_id(call)
                 ));
             }
             Message::ShortTransfer { call, source, destination } => {
                 if self.short.len() >= 256 {
                     self.short.clear();
                 }
-                self.short.insert(call, (source, destination));
-                log(format!("text message announced: {source} to {destination}, call {}", short_id(&call)));
+                self.short.insert(*call, (*source, *destination));
+                log(format!("text message announced: {source} to {destination}, call {}", short_id(call)));
             }
             Message::CallOther { call, state, payload } => {
-                log(format!("{} (type {state}, call {}) {}", state_name(state), short_id(&call), hex(&payload)));
+                log(format!("{} (type {state}, call {}) {}", state_name(*state), short_id(call), hex_limit(payload, 128)));
             }
             Message::Frame { call, kind: proto::FRAME_TRAFFIC, .. } => {
                 stats.voice_frames += 1;
                 if self.voice.len() >= 256 {
                     self.voice.clear();
                 }
-                *self.voice.entry(call).or_insert(0) += 1;
+                *self.voice.entry(*call).or_insert(0) += 1;
             }
             Message::Frame { call, kind: proto::FRAME_SDS, bits, data } => {
                 stats.texts += 1;
-                let (source, destination) = self.short.remove(&call).unwrap_or((0, 0));
+                let (source, destination) = self.short.remove(call).unwrap_or((0, 0));
                 log(format!("TEXT MESSAGE from {source} to {destination}, {bits} bits"));
-                match sds::text(&data) {
-                    Some(t) => log(format!("  text: {t}")),
+                match sds::text(data) {
+                    Some(t) => log(format!("  text: {}", t.replace('\n', " "))),
                     None => log("  text layout not recognised".into()),
                 }
-                log(format!("  raw:  {}", hex(&data)));
-                return Some(proto::sds_report(&call, 0));
+                log(format!("  raw:  {}", hex_limit(data, 128)));
+                return Some(proto::sds_report(call, 0));
             }
             Message::Frame { call, kind, bits, data } => {
-                log(format!("frame type {kind}, {bits} bits, call {}: {}", short_id(&call), hex(&data)));
+                log(format!("frame type {kind}, {bits} bits, call {}: {}", short_id(call), hex_limit(data, 128)));
             }
-            Message::Error { kind, data } => log(format!("SERVER ERROR type {kind}: {}", hex(&data))),
+            Message::Error { kind, data } => log(format!("SERVER ERROR type {kind}: {}", hex_limit(data, 128))),
             // Answers to our own questions about stations: they come often, and the interface shows them.
             Message::Service { kind: proto::SERVICE_PROFILES, .. } => {}
-            Message::Service { kind, json } => log(format!("service message type {kind}: {json}")),
-            Message::Unknown(raw) => log(format!("unrecognised message: {}", hex(&raw))),
+            Message::Service { kind, json } => {
+                let shown: String = clean(json).chars().take(500).collect();
+                log(format!("service message type {kind}: {shown}"));
+            }
+            Message::Unknown(raw) => log(format!("unrecognised message: {}", hex_limit(raw, 128))),
         }
         None
     }
@@ -350,12 +404,23 @@ fn session(
     subprotocol: &mut bool,
     stop: &AtomicBool,
     stats: &mut Stats,
+    connected_for: &mut Duration,
     log: &mut dyn FnMut(String),
     events: &mut dyn FnMut(Event, &mut Vec<Vec<u8>>),
 ) -> Result<(), Failure> {
     let url = discover(config, log)?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     log("login accepted".into());
-    let mut socket = open(&url, subprotocol)?;
+    let mut socket = open(&url, subprotocol, stop)?;
+    if stop.load(Ordering::Relaxed) {
+        let _ = set_nonblocking(&socket, false);
+        set_shutdown_timeout(&socket);
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        return Ok(());
+    }
     log("connected".into());
 
     send(&mut socket, proto::subscriber(proto::SUB_REGISTER, config.issi, unix_time(), &[]))?;
@@ -379,6 +444,7 @@ fn session(
         stats.longest = stats.longest.max(started.elapsed());
         if stop.load(Ordering::Relaxed) {
             let _ = set_nonblocking(&socket, false);
+            set_shutdown_timeout(&socket);
             events(Event::Stopping, &mut outbox);
             for m in outbox.drain(..) {
                 let _ = send(&mut socket, m);
@@ -401,7 +467,7 @@ fn session(
         events(Event::Tick, &mut outbox);
         for m in outbox.drain(..) {
             if config.trace && is_call_control(&m) {
-                log(format!("  sent: {}", hex(&m)));
+                log(format!("  sent: {}", hex_limit(&m, 128)));
             }
             if let Err(e) = send(&mut socket, m) {
                 break 'connected Err(e);
@@ -418,14 +484,17 @@ fn session(
                     Ws::Binary(bytes) => {
                         stats.messages += 1;
                         if config.trace && is_call_control(&bytes) {
-                            log(format!("  received: {}", hex(&bytes)));
+                            log(format!("  received: {}", hex_limit(&bytes, 128)));
                         }
                         let message = proto::parse(&bytes);
-                        let reply = state.handle(message.clone(), stats, log);
+                        let reply = state.handle(&message, stats, log);
                         outbox.extend(reply);
                         events(Event::Received(&message), &mut outbox);
                     }
-                    Ws::Text(t) => log(format!("text frame from server: {}", clean(t.as_str()))),
+                    Ws::Text(t) => {
+                        let shown: String = clean(t.as_str()).chars().take(500).collect();
+                        log(format!("text frame from server: {shown}"));
+                    }
                     Ws::Close(frame) => {
                         let why = frame.map(|f| format!("{} {}", f.code, clean(f.reason.as_str())));
                         break Err(Failure::Retry(format!("server closed the connection {}", why.unwrap_or_default())));
@@ -439,7 +508,8 @@ fn session(
     };
     outbox.clear();
     events(Event::Disconnected, &mut outbox);
-    log(format!("session lasted {} s", started.elapsed().as_secs()));
+    *connected_for = started.elapsed();
+    log(format!("session lasted {} s", connected_for.as_secs()));
     result
 }
 
@@ -456,13 +526,13 @@ pub fn run(
     let mut wait = FIRST;
     let mut subprotocol = true;
     while !stop.load(Ordering::Relaxed) {
-        let attempt = Instant::now();
-        match session(config, &mut subprotocol, stop, stats, log, events) {
+        let mut connected_for = Duration::ZERO;
+        match session(config, &mut subprotocol, stop, stats, &mut connected_for, log, events) {
             Ok(()) => break,
             Err(Failure::Fatal(why)) => return Err(why),
             Err(Failure::Retry(why)) => {
                 // A session that held for a minute earns a quick first retry.
-                if attempt.elapsed() > Duration::from_secs(60) {
+                if connected_for > Duration::from_secs(60) {
                     wait = FIRST;
                 }
                 log(format!("{why}; trying again in {} s", wait.as_secs()));

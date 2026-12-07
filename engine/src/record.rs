@@ -88,7 +88,7 @@ impl Recorder {
 
 /// 16 bit mono PCM.
 pub(crate) fn wav(samples: &[i16]) -> Vec<u8> {
-    let bytes = samples.len() as u32 * 2;
+    let bytes = u32::try_from(samples.len()).ok().and_then(|n| n.checked_mul(2)).filter(|b| b.checked_add(36).is_some()).expect("recording too large for WAV");
     let mut w = Vec::with_capacity(44 + bytes as usize);
     w.extend(b"RIFF");
     w.extend((36 + bytes).to_le_bytes());
@@ -108,13 +108,21 @@ pub(crate) fn wav(samples: &[i16]) -> Vec<u8> {
     w
 }
 
+const MAX_WAV: u64 = 128 * 1024 * 1024;
+
 /// Reads a 16 bit mono 8 kHz WAV file.
 pub fn read_wav(path: &std::path::Path) -> Result<Vec<i16>, String> {
-    let data = fs::read(path).map_err(|e| e.to_string())?;
+    use std::io::Read;
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut data = Vec::new();
+    file.take(MAX_WAV + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    if data.len() as u64 > MAX_WAV {
+        return Err("the WAV file is too large".into());
+    }
     if data.len() < 12 || &data[..4] != b"RIFF" || &data[8..12] != b"WAVE" {
         return Err("not a WAV file".into());
     }
-    let (mut at, mut right) = (12, false);
+    let (mut at, mut right, mut pcm) = (12usize, false, None);
     while at + 8 <= data.len() {
         let size = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
         let body = &data[at + 8..(at + 8).saturating_add(size).min(data.len())];
@@ -123,10 +131,15 @@ pub fn read_wav(path: &std::path::Path) -> Result<Vec<i16>, String> {
                 let field = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]);
                 right = field(0) == 1 && field(2) == 1 && u32::from_le_bytes(body[4..8].try_into().unwrap()) == SAMPLE_RATE && field(14) == 16;
             }
-            b"data" if right => return Ok(body.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()),
+            b"data" => pcm = Some(body),
             _ => {}
         }
-        at = at.saturating_add(8 + size + size % 2);
+        let Some(step) = 8usize.checked_add(size).and_then(|s| s.checked_add(size % 2)) else { break };
+        let Some(next) = at.checked_add(step) else { break };
+        at = next;
+    }
+    if right && let Some(body) = pcm {
+        return Ok(body.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect());
     }
     Err("the file must be 16 bit mono at 8000 Hz".into())
 }

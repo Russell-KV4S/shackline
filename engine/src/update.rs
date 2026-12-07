@@ -45,6 +45,13 @@ pub struct Release {
     signature: String,
 }
 
+#[derive(Clone)]
+struct Ready {
+    version: String,
+    zip: PathBuf,
+    signature: String,
+}
+
 #[derive(Default)]
 struct State {
     started: bool,
@@ -54,8 +61,8 @@ struct State {
     newer: Option<Release>,
     /// The program has been told, since it started, how things stand.
     checked: bool,
-    /// The new files, checked and waiting for a restart.
-    ready: Option<PathBuf>,
+    /// The verified download, waiting for a restart.
+    ready: Option<Ready>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -78,7 +85,7 @@ pub struct Status {
 }
 
 fn test(name: &str) -> Option<String> {
-    if store::testing() { env::var(name).ok() } else { None }
+    if cfg!(feature = "test-hooks") && store::testing() { env::var(name).ok() } else { None }
 }
 
 fn version() -> String {
@@ -111,10 +118,13 @@ fn installable() -> bool {
 }
 
 fn work_folder() -> Result<PathBuf, String> {
-    env::var_os(WORK)
-        .map(PathBuf::from)
-        .or_else(|| store::home().map(|h| h.join(".shackline").join("update")))
-        .ok_or_else(|| "no folder to download into".to_string())
+    if cfg!(feature = "test-hooks")
+        && store::testing()
+        && let Some(chosen) = env::var_os(WORK)
+    {
+        return Ok(PathBuf::from(chosen));
+    }
+    store::home().map(|h| h.join(".shackline").join("update")).ok_or_else(|| "no folder to download into".to_string())
 }
 
 fn failure_note() -> Result<PathBuf, String> {
@@ -155,19 +165,26 @@ fn newer(announcement: &[u8], current: &str) -> Result<Option<Release>, String> 
     let a: Announced = serde_json::from_slice(announcement).map_err(|e| format!("the list of releases was not understood: {e}"))?;
     let version = a.tag_name.strip_prefix('v').unwrap_or(&a.tag_name).to_string();
     let theirs = numbers(&version).ok_or_else(|| format!("the latest release is named {:?}", a.tag_name))?;
-    if numbers(current).is_some_and(|ours| theirs <= ours) {
+    let Some(ours) = numbers(current) else {
+        return Ok(None);
+    };
+    if theirs <= ours {
         return Ok(None);
     }
     let name = format!("Shackline-{version}-windows-x64.zip");
     let find = |wanted: &str| a.assets.iter().find(|x| x.name == wanted).map(|x| x.browser_download_url.clone());
     let package = find(&name).ok_or_else(|| format!("release {version} has no Windows download"))?;
     let signature = find(&format!("{name}.sig")).ok_or_else(|| format!("release {version} is not signed"))?;
-    Ok(Some(Release { version, page: a.html_url, package, signature }))
+    let page = shackline_core::clean(&a.html_url);
+    if !(page.starts_with("https://github.com/Russell-KV4S/shackline/") || cfg!(feature = "test-hooks") && store::testing()) {
+        return Err("the release page is not on GitHub".into());
+    }
+    Ok(Some(Release { version, page, package, signature }))
 }
 
 fn get(url: &str, most: u64) -> Result<Vec<u8>, String> {
     // Only a test on this computer may do without TLS.
-    let local = store::testing() && url.starts_with("http://127.0.0.1:");
+    let local = cfg!(feature = "test-hooks") && store::testing() && url.starts_with("http://127.0.0.1:");
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(tls)
@@ -223,31 +240,34 @@ fn quiet(command: &mut Command) {
     let _ = command;
 }
 
-/// Downloads a release, and unpacks it if the signature is right. Returns the folder
-/// of new files.
-fn fetch(release: &Release) -> Result<PathBuf, String> {
+/// Downloads a release, verifies its signature and contents, and keeps the signed archive
+/// ready for a restart.
+fn fetch(release: &Release) -> Result<Ready, String> {
     let new = work_folder()?.join("new");
     if new.exists() {
         fs::remove_dir_all(&new).map_err(|e| format!("cannot clear {}: {e}", new.display()))?;
     }
     fs::create_dir_all(&new).map_err(|e| format!("cannot make {}: {e}", new.display()))?;
-    let signature = get(&release.signature, 1024)?;
+    let signature_bytes = get(&release.signature, 1024)?;
+    let signature = String::from_utf8_lossy(&signature_bytes).into_owned();
     let package = get(&release.package, LARGEST)?;
     let sha256 = updater::hex(&Sha256::digest(&package));
-    if !updater::verify(&key(), &release.version, &sha256, &String::from_utf8_lossy(&signature)) {
+    if !updater::verify(&key(), &release.version, &sha256, &signature) {
         return Err("the download is not signed by Shackline's author, so it was not used".into());
     }
     let zip = new.join("package.zip");
     fs::File::create(&zip).and_then(|mut f| f.write_all(&package)).map_err(|e| format!("cannot save the download: {e}"))?;
-    unpack(&zip, &new)?;
-    let _ = fs::remove_file(&zip);
-    let files = new.join(format!("Shackline-{}-windows-x64", release.version));
+    let preview = new.join("preview");
+    fs::create_dir_all(&preview).map_err(|e| format!("cannot make {}: {e}", preview.display()))?;
+    unpack(&zip, &preview)?;
+    let files = preview.join(format!("Shackline-{}-windows-x64", release.version));
     for name in [PROGRAM, HELPER, "shackline_engine.dll"] {
         if !files.join(name).is_file() {
             return Err(format!("the download has no {name}"));
         }
     }
-    Ok(files)
+    let _ = fs::remove_dir_all(&preview);
+    Ok(Ready { version: release.version.clone(), zip, signature })
 }
 
 /// Runs `job` unless one is running already.
@@ -285,6 +305,8 @@ fn start() {
     }
     if let Ok(work) = work_folder() {
         let _ = fs::remove_dir_all(work.join("new"));
+        let _ = fs::remove_dir_all(work.join("install"));
+        let _ = fs::remove_file(work.join(HELPER));
     }
     if let Ok(note) = failure_note()
         && let Ok(why) = fs::read_to_string(&note)
@@ -324,7 +346,11 @@ pub fn download() -> Result<(), String> {
     if !installable() {
         return Err("this copy of Shackline cannot update itself".into());
     }
-    let release = with(|s| s.newer.clone()).ok_or("there is no newer release to fetch")?;
+    let release = with(|s| {
+        s.ready = None;
+        s.newer.clone()
+    })
+    .ok_or("there is no newer release to fetch")?;
     run(Work::Downloading, move || {
         let files = fetch(&release)?;
         with(|s| s.ready = Some(files));
@@ -336,15 +362,39 @@ pub fn download() -> Result<(), String> {
 /// Starts the helper that installs what was fetched once this program has ended,
 /// and starts it again. The caller must then end the program.
 pub fn restart() -> Result<(), String> {
-    let files = with(|s| s.ready.clone()).ok_or("no update is ready")?;
+    let ready = with(|s| {
+        if s.busy.is_some() {
+            return Err("an update is already in progress".to_string());
+        }
+        s.ready.clone().ok_or_else(|| "no update is ready".to_string())
+    })?;
     let folder = program_folder().filter(|_| installable()).ok_or("this copy of Shackline cannot update itself")?;
+    // Re-verify the signed archive right before unpacking to avoid staging TOCTOU.
+    let package = fs::read(&ready.zip).map_err(|e| format!("cannot read the downloaded update: {e}"))?;
+    let sha256 = updater::hex(&Sha256::digest(&package));
+    if !updater::verify(&key(), &ready.version, &sha256, &ready.signature) {
+        return Err("the downloaded update failed verification".into());
+    }
+    let work = work_folder()?;
+    let install = work.join("install");
+    if install.exists() {
+        fs::remove_dir_all(&install).map_err(|e| format!("cannot prepare {}: {e}", install.display()))?;
+    }
+    fs::create_dir_all(&install).map_err(|e| format!("cannot make {}: {e}", install.display()))?;
+    unpack(&ready.zip, &install)?;
+    let files = install.join(format!("Shackline-{}-windows-x64", ready.version));
+    for name in [PROGRAM, HELPER, "shackline_engine.dll"] {
+        if !files.join(name).is_file() {
+            return Err(format!("the download has no {name}"));
+        }
+    }
     // Found out now, while there is still someone to tell.
     let probe = folder.join(".update-probe");
     fs::write(&probe, b"").map_err(|e| format!("{} cannot be written to: {e}", folder.display()))?;
     let _ = fs::remove_file(&probe);
-    // Run from outside the folders it copies between.
-    let helper = work_folder()?.join(HELPER);
-    fs::copy(files.join(HELPER), &helper).map_err(|e| format!("cannot prepare the update: {e}"))?;
+    // Run the already-installed helper from outside the folders it copies between.
+    let helper = work.join(HELPER);
+    fs::copy(folder.join(HELPER), &helper).map_err(|e| format!("cannot prepare the update: {e}"))?;
     let mut command = Command::new(&helper);
     command.arg(&files).arg(&folder).arg(PROGRAM).arg(failure_note()?).current_dir(work_folder()?);
     command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -361,7 +411,7 @@ mod tests {
 
     fn announcement(tag: &str, assets: &[&str]) -> Vec<u8> {
         let assets: Vec<_> = assets.iter().map(|n| serde_json::json!({ "name": n, "browser_download_url": format!("https://example.invalid/{n}") })).collect();
-        serde_json::to_vec(&serde_json::json!({ "tag_name": tag, "html_url": "https://example.invalid/page", "assets": assets })).unwrap()
+        serde_json::to_vec(&serde_json::json!({ "tag_name": tag, "html_url": "https://github.com/Russell-KV4S/shackline/releases/tag/v0.10.0", "assets": assets })).unwrap()
     }
 
     #[test]
@@ -371,6 +421,7 @@ mod tests {
         assert_eq!(found.version, "0.10.0");
         assert!(newer(&announcement("v0.10.0", &full), "0.10.0").unwrap().is_none());
         assert!(newer(&announcement("v0.10.0", &full), "1.0.0").unwrap().is_none());
+        assert!(newer(&announcement("v0.10.0", &full), "0.9.5-rc1").unwrap().is_none());
         assert!(newer(&announcement("v0.10.0", &full[..1]), "0.9.5").is_err());
         assert!(newer(&announcement("v0.10.0/..", &full), "0.9.5").is_err());
         assert!(newer(b"{}", "0.9.5").is_err());

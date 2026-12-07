@@ -107,7 +107,7 @@ fn try_parse(b: &[u8]) -> Option<Message> {
         CLASS_ERROR => Message::Error { kind, data: b[2..].to_vec() },
         CLASS_SERVICE => {
             let json = b[2..].split(|&c| c == 0).next().unwrap_or_default();
-            Message::Service { kind, json: clean(&String::from_utf8_lossy(json)) }
+            Message::Service { kind, json: String::from_utf8_lossy(json).into_owned() }
         }
         _ => return None,
     })
@@ -325,5 +325,14 @@ mod tests {
         m.extend(91u32.to_le_bytes());
         m.extend([3, 0, 0, 0]);
         assert_eq!(parse(&m), Message::GroupTx { call: [1; 16], source: 1234567, group: 91, priority: 3 });
+    }
+
+    #[test]
+    fn service_json_preserves_whitespace() {
+        let json = "{\n\t\"2345678\": {\"status\": 1}\n}";
+        let mut m = vec![CLASS_SERVICE, SERVICE_PROFILES];
+        m.extend_from_slice(json.as_bytes());
+        m.push(0);
+        assert_eq!(parse(&m), Message::Service { kind: SERVICE_PROFILES, json: json.into() });
     }
 }

@@ -47,7 +47,10 @@ fn fields(line: &str) -> Vec<String> {
                     quoted = false;
                 }
             }
-            '"' if field.is_empty() => quoted = true,
+            '"' if field.trim().is_empty() => {
+                field.clear();
+                quoted = true;
+            }
             ',' if !quoted => out.push(std::mem::take(&mut field)),
             _ => field.push(c),
         }
@@ -132,7 +135,7 @@ pub fn download(address: &str) -> Result<Vec<u8>, String> {
     let tls = ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     let mut config = ureq::Agent::config_builder().tls_config(tls).http_status_as_error(false).https_only(!local).timeout_global(Some(TIMEOUT));
     if local {
-        config = config.proxy(None);
+        config = config.proxy(None).max_redirects(0);
     }
     let agent: ureq::Agent = config.build().into();
     let mut response = agent.get(url.as_str()).header("User-Agent", USER_AGENT).call().map_err(|e| format!("cannot fetch the list: {e}"))?;
@@ -198,5 +201,11 @@ mod tests {
     fn fetches_only_securely() {
         assert!(download("http://example.com/user.csv").unwrap_err().contains("https"));
         assert!(download("file:///user.csv").unwrap_err().contains("https"));
+    }
+
+    #[test]
+    fn space_before_quoted_field_is_trimmed() {
+        let list = Directory::parse(b"RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME\n1000001,N0CALL, \"Jones, Jr\",Smith\n").unwrap();
+        assert_eq!(list.get(1000001).unwrap().name, "Jones, Jr Smith");
     }
 }

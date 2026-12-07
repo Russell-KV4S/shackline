@@ -1,11 +1,15 @@
 [package]
 name = "shackline-engine"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 publish = false
 
 [lib]
 crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+test-hooks = []
 
 [dependencies]
 chrono = "0.4.45"

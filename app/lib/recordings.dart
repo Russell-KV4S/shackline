@@ -149,7 +149,7 @@ class _RecordingsPageState extends State<RecordingsPage> {
     final ids = [for (final r in _chosen) r.id];
     session.deleteRecordings(ids);
     _select(false);
-    setState(() => _status = ids.length == 1 ? 'Deleted 1 recording.' : 'Deleted ${ids.length} recordings.');
+    setState(() => _status = session.replayProblem != null ? null : (ids.length == 1 ? 'Deleted 1 recording.' : 'Deleted ${ids.length} recordings.'));
   }
 
   @override
@@ -241,7 +241,7 @@ class _RecordingsPageState extends State<RecordingsPage> {
               session.clearRecordings();
               setState(() {
                 _confirming = false;
-                _status = 'All recordings deleted.';
+                _status = session.replayProblem != null ? null : 'All recordings deleted.';
               });
             },
             child: const Text('Delete all'),
@@ -383,7 +383,15 @@ class _RecordingsPageState extends State<RecordingsPage> {
                       ),
                       if (!_selecting) ...[
                         IconButton(icon: const Icon(Icons.folder_open, size: 19), color: context.colours.soft, tooltip: 'Show the file', onPressed: () => setState(() => _status = session.revealRecording(r.id))),
-                        IconButton(icon: const Icon(Icons.delete_outline, size: 19), color: context.colours.soft, tooltip: 'Delete $title', onPressed: () => session.deleteRecordings([r.id])),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 19),
+                          color: context.colours.soft,
+                          tooltip: 'Delete $title',
+                          onPressed: () {
+                            setState(() => _status = null);
+                            session.deleteRecordings([r.id]);
+                          },
+                        ),
                       ],
                     ],
                   ),

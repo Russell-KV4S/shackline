@@ -39,7 +39,6 @@ pub fn take() -> (Option<(What, PathBuf)>, Option<String>) {
 /// asked for it, so that the window belongs to the program in front.
 #[cfg(windows)]
 pub fn ask(what: What, start: PathBuf) -> Result<(), String> {
-    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     {
         let mut s = state();
         if s.open {
@@ -47,10 +46,8 @@ pub fn ask(what: What, start: PathBuf) -> Result<(), String> {
         }
         *s = State { open: true, answer: None, problem: None };
     }
-    // SAFETY: takes nothing; a null answer means no window is in front.
-    let owner = unsafe { GetForegroundWindow() }.0 as usize;
-    std::thread::spawn(move || {
-        let result = std::panic::catch_unwind(|| windows_dialog::show(what, &start, owner));
+    if let Err(e) = std::thread::Builder::new().name("pick".into()).spawn(move || {
+        let result = std::panic::catch_unwind(|| windows_dialog::show(what, &start));
         let mut s = state();
         s.open = false;
         match result {
@@ -58,7 +55,10 @@ pub fn ask(what: What, start: PathBuf) -> Result<(), String> {
             Ok(Err(e)) => s.problem = Some(format!("cannot show the window: {e}")),
             Err(_) => s.problem = Some("cannot show the window".into()),
         }
-    });
+    }) {
+        state().open = false;
+        return Err(format!("cannot show the window: {e}"));
+    }
     Ok(())
 }
 
@@ -71,11 +71,11 @@ pub fn ask(_: What, _: PathBuf) -> Result<(), String> {
 mod windows_dialog {
     use std::path::{Path, PathBuf};
 
-    use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
-    use windows::core::{HRESULT, HSTRING, Result, w};
+    use windows::Win32::UI::Shell::{FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
+    use windows::core::{HRESULT, HSTRING, PWSTR, Result, w};
 
     use super::What;
 
@@ -89,10 +89,19 @@ mod windows_dialog {
         }
     }
 
+    struct CoMem(PWSTR);
+
+    impl Drop for CoMem {
+        fn drop(&mut self) {
+            // SAFETY: allocated by Shell `GetDisplayName`.
+            unsafe { CoTaskMemFree(Some(self.0.0 as *const _)) }
+        }
+    }
+
     /// Nothing if the user closed the window without choosing.
-    pub fn show(what: What, start: &Path, owner: usize) -> Result<Option<PathBuf>> {
+    pub fn show(what: What, start: &Path) -> Result<Option<PathBuf>> {
         // SAFETY: a new thread, initialised once and released when `_com` drops.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok()?;
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
         let _com = Com;
         // SAFETY: ordinary COM calls on objects made on this thread. The strings
         // passed in outlive each call, and the name handed back is freed once.
@@ -105,6 +114,7 @@ mod windows_dialog {
                     dialog.SetTitle(w!("Where to keep Shackline's backups"))?;
                 }
                 What::File => {
+                    options |= FOS_FILEMUSTEXIST;
                     dialog.SetTitle(w!("Choose a Shackline backup"))?;
                     dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Shackline backups"), pszSpec: w!("*.json") }])?;
                 }
@@ -114,13 +124,11 @@ mod windows_dialog {
             if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_os_str()), None) {
                 let _ = dialog.SetFolder(&item);
             }
-            let owner = (owner != 0).then_some(HWND(owner as *mut _));
-            if let Err(e) = dialog.Show(owner) {
+            if let Err(e) = dialog.Show(None) {
                 return if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) { Ok(None) } else { Err(e) };
             }
-            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-            let path = name.to_hstring();
-            CoTaskMemFree(Some(name.0 as *const _));
+            let name = CoMem(dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?);
+            let path = name.0.to_hstring();
             Ok(Some(PathBuf::from(path.to_os_string())))
         }
     }

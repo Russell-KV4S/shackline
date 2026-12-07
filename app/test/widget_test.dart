@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shackline/backend.dart';
 import 'package:shackline/main.dart';
 import 'package:shackline/radio_page.dart';
+import 'package:shackline/recordings.dart';
 import 'package:shackline/session.dart';
 import 'package:shackline/settings.dart';
 
@@ -129,10 +130,12 @@ class FakeBackend implements Backend {
   int clipRevision = 1;
   bool saving = true;
   int most = 50;
+  Json? recordingsReply;
   final recorded = <Json>[];
 
   @override
   Json recordings(Json request) {
+    if (recordingsReply != null) return recordingsReply!;
     final cmd = request['cmd'];
     if (cmd != 'status' && cmd != 'list') recorded.add(request);
     if (cmd == 'play') playing = {'id': request['id'], 'at': 1.0, 'of': 4.0};
@@ -205,11 +208,11 @@ class FakeBackend implements Backend {
 
 const tick = Duration(milliseconds: 150);
 
-Future<(FakeBackend, Session)> connected(WidgetTester tester, {List<Json> listed = const [], List<Json> clips = const []}) async {
+Future<(FakeBackend, Session)> connected(WidgetTester tester, {List<Json> listed = const [], List<Json> clips = const [], Future<void> Function(String)? browse}) async {
   final backend = FakeBackend()
     ..listed = listed
     ..clips = clips;
-  final session = Session(backend);
+  final session = browse == null ? Session(backend) : Session(backend, browse: browse);
   await tester.pumpWidget(ShacklineApp(session: session));
   await tester.enterText(find.byKey(const Key('id')), '1234567');
   await tester.enterText(find.byKey(const Key('password')), 'throwaway');
@@ -583,6 +586,27 @@ void main() {
     expect(opened, ['https://buymeacoffee.com/RussellThomas']);
     broken = true;
     await tester.tap(find.byKey(const Key('coffee')));
+    await tester.pump(tick);
+    expect(find.textContaining('Could not open your browser'), findsOneWidget);
+    session.shutDown();
+  });
+
+  testWidgets('the TetraX dashboard link in the menu opens the stations page', (tester) async {
+    final opened = <String>[];
+    var broken = false;
+    final (_, session) = await connected(tester, browse: (url) async {
+      if (broken) throw 'no browser';
+      opened.add(url);
+    });
+    expect(find.byKey(const Key('dashboard')), findsOneWidget);
+    expect(find.text('TetraX dashboard'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.tap(find.byKey(const Key('dashboard')));
+    await tester.pump(tick);
+    expect(opened, ['https://tetra.freestar.network/#stations']);
+    expect(find.textContaining('Could not open your browser'), findsNothing);
+    broken = true;
+    await tester.tap(find.byKey(const Key('dashboard')));
     await tester.pump(tick);
     expect(find.textContaining('Could not open your browser'), findsOneWidget);
     session.shutDown();
@@ -1187,6 +1211,149 @@ void main() {
     await tester.tap(find.text('Connect'));
     await tester.pump(tick);
     expect(backend.started, hasLength(1));
+    session.shutDown();
+  });
+
+  testWidgets('space bar still talks and unkeys after unfocusing a text field', (tester) async {
+    final (backend, session) = await connected(tester);
+    session.setLatch(true);
+    await tester.enterText(find.byKey(const Key('number')), '2345678');
+    // Tapping outside calls primaryFocus?.unfocus().
+    await tester.tapAt(const Offset(500, 300));
+    await tester.pump(tick);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.pump(tick);
+    expect(backend.commands, ['press']);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.pump(tick);
+    expect(backend.commands, ['press', 'release']);
+    session.shutDown();
+  });
+
+  testWidgets('space bar mutes in full duplex and ignores disabled states', (tester) async {
+    final (backend, session) = await connected(tester);
+    backend.call = {'phase': 'incoming', 'peer': 2345678, 'duplex': false, 'theirs': false};
+    await tester.pump(tick);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.pump(tick);
+    expect(backend.commands, isEmpty);
+
+    backend.call = {'phase': 'connected', 'peer': 2345678, 'duplex': true, 'theirs': false};
+    await tester.pump(tick);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.pump(tick);
+    expect(backend.commands, ['talk']);
+    session.shutDown();
+  });
+
+  testWidgets('Session.release sends release when transmitting even if held is false', (tester) async {
+    final (backend, session) = await connected(tester);
+    backend.transmitting = true;
+    await tester.pump(tick);
+    expect(session.held, isFalse);
+    expect(session.transmitting, isTrue);
+    session.release();
+    expect(backend.commands, ['release']);
+    session.shutDown();
+  });
+
+  testWidgets('incoming call dismisses stacked Settings and Recordings pages', (tester) async {
+    final (backend, session) = await connected(tester);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle(tick);
+    await tester.ensureVisible(find.text('Open recordings'));
+    await tester.tap(find.text('Open recordings'));
+    await tester.pumpAndSettle(tick);
+    expect(find.text('Recordings'), findsOneWidget);
+
+    backend.incoming();
+    await tester.pumpAndSettle(tick);
+    expect(find.byType(RecordingsPage), findsNothing);
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(find.text('Answer'), findsOneWidget);
+    session.shutDown();
+  });
+
+  test('Session.checkWebUrl allows only http(s) URLs with a host', () {
+    Session.checkWebUrl('https://tetra.freestar.network/#stations');
+    for (final bad in ['', 'file:///C:/Windows/win.ini', 'ms-settings:about', r'\\host\share', 'https://']) {
+      expect(() => Session.checkWebUrl(bad), throwsArgumentError, reason: bad);
+    }
+  });
+
+  testWidgets('MessagePanel fits 800x600 with 8 recent stations', (tester) async {
+    tester.view
+      ..physicalSize = const Size(800, 600)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final (backend, session) = await connected(tester);
+    for (var i = 1; i <= 8; i++) {
+      backend.notes.add({'kind': 'received', 'from': 2000000 + i, 'to': 1234567, 'group': false, 'text': 'hi $i'});
+    }
+    await tester.pump(tick);
+    await tester.tap(find.byTooltip('Show messages'));
+    await tester.pumpAndSettle(tick);
+    expect(find.byKey(const Key('recent-stations')), findsOneWidget);
+    session.shutDown();
+  });
+
+  testWidgets('StationField ignores 12-digit numbers without FFI lookup error', (tester) async {
+    final (backend, session) = await connected(tester, listed: [
+      {'id': 2345678, 'call': 'N0CALL', 'name': 'Alex', 'place': 'US'},
+    ]);
+    await tester.enterText(find.byKey(const Key('number')), '123456789012');
+    await tester.pump(tick);
+    expect(session.error, isNull);
+    expect(backend.asked.where((r) => r['cmd'] == 'lookup' && (r['ids'] as List).any((id) => (id as int) > 0xffffff)), isEmpty);
+    session.shutDown();
+  });
+
+  testWidgets('LoginPage Enter does not connect when voice is not ready', (tester) async {
+    final backend = FakeBackend()..speech = {'ready': false, 'busy': null, 'problem': null};
+    final session = Session(backend);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    await tester.enterText(find.byKey(const Key('id')), '1234567');
+    await tester.enterText(find.byKey(const Key('password')), 'throwaway');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump(tick);
+    expect(backend.started, isEmpty);
+    session.shutDown();
+  });
+
+  testWidgets('RecordingsPage shows replayProblem when delete fails', (tester) async {
+    final backend = FakeBackend()
+      ..clips = [
+        {'id': 'a', 'time': 1796342400000, 'sent': false, 'private': false, 'group': 91, 'source': 2345678, 'seconds': 5, 'size': 80044, 'unheard': true, 'combined': false, 'title': ''},
+      ];
+    final session = Session(backend);
+    await tester.pumpWidget(ShacklineApp(session: session));
+    await tester.tap(find.byTooltip('Recordings'));
+    await tester.pumpAndSettle(tick);
+    await tester.tap(find.text('Select'));
+    await tester.pump(tick);
+    await tester.tap(find.text('Choose all'));
+    await tester.pump(tick);
+    backend.recordingsReply = {'error': 'disk locked'};
+    await tester.tap(find.text('Delete chosen'));
+    await tester.pump(tick);
+    expect(find.text('disk locked'), findsOneWidget);
+    expect(find.textContaining('Deleted'), findsNothing);
+    session.shutDown();
+  });
+
+  test('Session caps log at 500 lines and stops error timers', () {
+    final backend = FakeBackend()..recordingsReply = {'error': 'boom'};
+    final session = Session(backend);
+    for (var i = 0; i < 600; i++) {
+      session.refreshRecordings();
+    }
+    expect(session.log.length, 500);
     session.shutDown();
   });
 }

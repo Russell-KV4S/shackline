@@ -30,7 +30,7 @@ pub fn muted() -> bool {
 static VOLUME: AtomicU32 = AtomicU32::new(100);
 
 pub fn set_volume(percent: u32) {
-    VOLUME.store(percent.min(300), Ordering::Relaxed);
+    VOLUME.store(percent.min(200), Ordering::Relaxed);
 }
 
 pub fn volume() -> u32 {
@@ -42,6 +42,13 @@ static ELSEWHERE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_elsewhere(on: bool) {
     ELSEWHERE.store(on, Ordering::Relaxed);
+}
+
+/// We are transmitting in half duplex: received audio must be silenced and flushed.
+static ON_AIR: AtomicBool = AtomicBool::new(false);
+
+pub fn set_on_air(on: bool) {
+    ON_AIR.store(on, Ordering::Release);
 }
 
 #[derive(Default)]
@@ -76,6 +83,9 @@ impl Player {
         let format = supported.sample_format();
         let config = supported.config();
         let rate = config.sample_rate;
+        if rate == 0 || config.channels == 0 {
+            return Err("invalid output device format".into());
+        }
         // Wait for 240 ms before starting, to ride over uneven arrival.
         let prime = rate as usize * 240 / 1000;
         let shared = Arc::new(Shared { queue: Mutex::new(Queue::default()), played: AtomicU64::new(0), mutable: AtomicBool::new(false) });
@@ -104,7 +114,7 @@ impl Player {
 
     pub fn push(&mut self, samples: &[i16]) {
         let converted = self.resampler.run(samples);
-        let mut q = self.shared.queue.lock().unwrap();
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         q.samples.extend(converted);
         q.flush = false;
         // Never fall further behind than this.
@@ -122,13 +132,13 @@ impl Player {
 
     /// Audio handed over and not yet played, in milliseconds.
     pub fn queued_ms(&self) -> usize {
-        self.shared.queue.lock().unwrap().samples.len() * 1000 / self.rate as usize
+        self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).samples.len() * 1000 / self.rate as usize
     }
 
     pub fn end(&mut self) {
         let tail = self.resampler.run(&[0; 16]);
         self.resampler = Resampler::new(SAMPLE_RATE, self.rate);
-        let mut q = self.shared.queue.lock().unwrap();
+        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
         q.samples.extend(tail);
         q.flush = true;
     }
@@ -136,7 +146,7 @@ impl Player {
     /// Waits, briefly, for queued audio to be played.
     pub fn drain(&self) {
         let until = Instant::now() + Duration::from_secs(4);
-        while Instant::now() < until && !self.shared.queue.lock().unwrap().samples.is_empty() {
+        while Instant::now() < until && !self.shared.queue.lock().unwrap_or_else(|e| e.into_inner()).samples.is_empty() {
             thread::sleep(Duration::from_millis(50));
         }
     }
@@ -157,9 +167,15 @@ fn stream<T: SizedSample + FromSample<f32>>(
         .build_output_stream(
             config,
             move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
-                let quiet = shared.mutable.load(Ordering::Relaxed) && (muted() || ELSEWHERE.load(Ordering::Relaxed));
+                let on_air = shared.mutable.load(Ordering::Relaxed) && ON_AIR.load(Ordering::Acquire);
+                let quiet = on_air || (shared.mutable.load(Ordering::Relaxed) && (muted() || ELSEWHERE.load(Ordering::Relaxed)));
                 let gain = volume() as f32 / 100.0;
-                let played = fill(&mut shared.queue.lock().unwrap(), out, channels, prime, quiet, gain);
+                let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if on_air {
+                    q.samples.clear();
+                    q.playing = false;
+                }
+                let played = fill(&mut q, out, channels, prime, quiet, gain);
                 shared.played.fetch_add(played, Ordering::Relaxed);
             },
             |e| crate::say(format!("audio output problem: {e}")),
@@ -190,6 +206,7 @@ fn fill<T: SizedSample + FromSample<f32>>(q: &mut Queue, out: &mut [T], channels
 pub struct Microphone {
     pub description: String,
     captured: Arc<Mutex<Vec<f32>>>,
+    scratch: Vec<f32>,
     /// Times the system reported that captured audio was lost.
     gaps: Arc<AtomicU64>,
     resampler: Resampler,
@@ -204,7 +221,11 @@ impl Microphone {
         let format = supported.sample_format();
         let config = supported.config();
         let rate = config.sample_rate;
-        let captured = Arc::new(Mutex::new(Vec::new()));
+        if rate == 0 || config.channels == 0 {
+            return Err("invalid microphone device format".into());
+        }
+        let cap = (rate as usize / 2).max(256);
+        let captured = Arc::new(Mutex::new(Vec::with_capacity(cap)));
         let gaps = Arc::new(AtomicU64::new(0));
         let stream = match format {
             SampleFormat::F32 => input::<f32>(&device, config, captured.clone(), gaps.clone()),
@@ -217,6 +238,7 @@ impl Microphone {
         Ok(Microphone {
             description: format!("the default microphone, {rate} Hz"),
             captured,
+            scratch: Vec::with_capacity(cap),
             gaps,
             resampler: Resampler::new(rate, SAMPLE_RATE),
             processor: crate::mic::Processor::default(),
@@ -230,8 +252,12 @@ impl Microphone {
 
     /// What has arrived since the last read, as 8 kHz audio.
     pub fn read(&mut self) -> Vec<i16> {
-        let new = std::mem::take(&mut *self.captured.lock().unwrap());
-        let mut heard: Vec<i16> = self.resampler.run_f32(&new).into_iter().map(|s| (s * 32767.0) as i16).collect();
+        self.scratch.clear();
+        {
+            let mut queue = self.captured.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::swap(&mut self.scratch, &mut *queue);
+        }
+        let mut heard: Vec<i16> = self.resampler.run_f32(&self.scratch).into_iter().map(|s| (s * 32767.0).round().clamp(-32768.0, 32767.0) as i16).collect();
         self.processor.run(&mut heard, crate::mic::Params::now());
         heard
     }
@@ -248,13 +274,16 @@ where
 {
     let channels = usize::from(config.channels);
     let most = config.sample_rate as usize * 5;
+    let gaps_in = gaps.clone();
     device
         .build_input_stream(
             config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
-                let mut queue = captured.lock().unwrap();
+                let mut queue = captured.lock().unwrap_or_else(|e| e.into_inner());
                 if queue.len() < most {
                     queue.extend(data.chunks(channels).map(|f| f.iter().map(|&s| f32::from_sample_(s)).sum::<f32>() / f.len() as f32));
+                } else {
+                    gaps_in.fetch_add(1, Ordering::Relaxed);
                 }
             },
             move |e| {
@@ -271,6 +300,7 @@ where
 
 /// Changes sample rate with a windowed sinc filter.
 struct Resampler {
+    bypass: bool,
     /// Input samples per output sample.
     step: f64,
     position: f64,
@@ -281,9 +311,10 @@ struct Resampler {
 
 impl Resampler {
     fn new(from: u32, to: u32) -> Self {
-        let step = f64::from(from) / f64::from(to);
+        let bypass = from == to || from == 0 || to == 0;
+        let step = if bypass { 1.0 } else { f64::from(from) / f64::from(to) };
         let half = (8.0 * step.max(1.0)).ceil() as usize;
-        Resampler { step, position: half as f64, input: vec![0.0; half], half }
+        Resampler { bypass, step, position: half as f64, input: vec![0.0; half], half }
     }
 
     fn run(&mut self, samples: &[i16]) -> Vec<f32> {
@@ -292,7 +323,10 @@ impl Resampler {
     }
 
     fn run_f32(&mut self, samples: &[f32]) -> Vec<f32> {
-        self.input.extend_from_slice(samples);
+        if self.bypass {
+            return samples.iter().map(|&s| if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 }).collect();
+        }
+        self.input.extend(samples.iter().map(|&s| if s.is_finite() { s } else { 0.0 }));
         let half = self.half;
         // Keep below the lower of the two rates' limits.
         let cutoff = 0.95 * (1.0 / self.step).min(1.0);
@@ -308,7 +342,8 @@ impl Resampler {
                 sum += f64::from(self.input[i]) * sinc * window;
                 weight += sinc * window;
             }
-            out.push((sum / weight).clamp(-1.0, 1.0) as f32);
+            let sample = if weight == 0.0 { 0.0 } else { sum / weight };
+            out.push(if sample.is_finite() { sample.clamp(-1.0, 1.0) as f32 } else { 0.0 });
             self.position += self.step;
         }
         let used = (self.position as usize).saturating_sub(half).min(self.input.len());
@@ -379,5 +414,16 @@ mod tests {
                 .fold(0.0, f64::max);
             assert!(worst < 0.01, "{rate}: error {worst}");
         }
+    }
+
+    #[test]
+    fn on_air_silences_and_flushes_buffered_audio() {
+        let mut q = Queue { samples: (0..8).map(|_| 0.5).collect(), playing: true, flush: false };
+        let mut out = [1.0f32; 4];
+        q.samples.clear();
+        q.playing = false;
+        assert_eq!(fill(&mut q, &mut out, 2, 1, true, 1.0), 0);
+        assert_eq!(out, [0.0; 4]);
+        assert!(q.samples.is_empty());
     }
 }

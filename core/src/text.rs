@@ -3,7 +3,7 @@
 //! The layouts follow the Brew specification and what `brew-server` and
 //! TetraTerminal do. Sending has not yet been seen against TetraX.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::proto::{self, CallId, Message};
 use crate::sds;
@@ -26,9 +26,11 @@ pub struct Texts {
     issi: u32,
     /// Source and destination announced, by call identifier.
     announced: HashMap<CallId, (u32, u32)>,
+    announced_order: VecDeque<CallId>,
     /// Our messages to stations, by call identifier and by station and reference.
-    calls: HashMap<CallId, u32>,
-    references: HashMap<(u32, u8), u32>,
+    calls: HashMap<CallId, (u32, (u32, u8))>,
+    references: HashMap<(u32, u8), (u32, CallId)>,
+    sent_order: VecDeque<(CallId, (u32, u8))>,
     reference: u8,
 }
 
@@ -49,12 +51,16 @@ impl Texts {
             Err(why) => return Note::Failed { id, why },
         };
         if !group {
-            if self.calls.len() >= KEPT {
-                self.calls.clear();
-                self.references.clear();
+            while self.sent_order.len() >= KEPT {
+                if let Some((old_call, old_key)) = self.sent_order.pop_front() {
+                    self.calls.remove(&old_call);
+                    self.references.remove(&old_key);
+                }
             }
-            self.calls.insert(call, id);
-            self.references.insert((to, self.reference), id);
+            let key = (to, self.reference);
+            self.calls.insert(call, (id, key));
+            self.references.insert(key, (id, call));
+            self.sent_order.push_back((call, key));
         }
         out.push(proto::short_transfer(&call, self.issi, to));
         out.push(proto::sds_frame(&call, &data));
@@ -66,10 +72,14 @@ impl Texts {
     pub fn message(&mut self, message: &Message, fresh: CallId, out: &mut Vec<Vec<u8>>) -> Option<Note> {
         match message {
             Message::ShortTransfer { call, source, destination } => {
-                if self.announced.len() >= KEPT {
-                    self.announced.clear();
+                while self.announced_order.len() >= KEPT {
+                    if let Some(old) = self.announced_order.pop_front() {
+                        self.announced.remove(&old);
+                    }
                 }
-                self.announced.insert(*call, (*source, *destination));
+                if self.announced.insert(*call, (*source, *destination)).is_none() {
+                    self.announced_order.push_back(*call);
+                }
                 None
             }
             Message::Frame { call, kind: proto::FRAME_SDS, data, .. } => {
@@ -78,7 +88,8 @@ impl Texts {
                     return None; // our own talkgroup message, sent back
                 }
                 if let Some(report) = sds::report(data) {
-                    let id = self.references.remove(&(from, report.reference))?;
+                    let (id, sent_call) = self.references.remove(&(from, report.reference))?;
+                    self.calls.remove(&sent_call);
                     return Some(match report.status {
                         0..0x20 => Note::Delivered { id },
                         status => Note::Failed { id, why: format!("the other station reported status 0x{status:02x}") },
@@ -95,7 +106,8 @@ impl Texts {
                 Some(Note::Received { from, to, group: !private && to != 0, text: sds::text(data) })
             }
             Message::Frame { call, kind: proto::FRAME_SDS_REPORT, data, .. } => {
-                let id = self.calls.remove(call)?;
+                let (id, key) = self.calls.remove(call)?;
+                self.references.remove(&key);
                 match data.first() {
                     Some(0) => Some(Note::Delivered { id }),
                     Some(status) => Some(Note::Failed { id, why: format!("the network reported status {status}") }),
@@ -157,5 +169,15 @@ mod tests {
             assert!(matches!(ours.send(1, to, false, text, [0; 16], &mut out), Note::Failed { .. }));
         }
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn linked_reports_emit_only_once() {
+        let (mut ours, mut theirs) = (Texts::new(US), Texts::new(THEM));
+        let mut sent = Vec::new();
+        ours.send(9, THEM, false, "Hi", [9; 16], &mut sent);
+        assert_eq!(deliver(&mut ours, &[proto::sds_report(&[9; 16], 0)]).0, [Note::Delivered { id: 9 }]);
+        let (_, reply) = deliver(&mut theirs, &sent);
+        assert!(deliver(&mut ours, &reply).0.is_empty());
     }
 }

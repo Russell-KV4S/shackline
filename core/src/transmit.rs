@@ -51,7 +51,6 @@ impl Transmitter {
         Transmitter { encoder, issi, limit, over: None }
     }
 
-    /// Whether we are sending in an individual call.
     /// Our own ID.
     pub fn issi(&self) -> u32 {
         self.issi
@@ -69,6 +68,7 @@ impl Transmitter {
         Some(over.limit.saturating_sub(now.duration_since(over.started)))
     }
 
+    /// Whether we are sending in an individual call.
     pub fn in_call(&self) -> bool {
         self.over.as_ref().is_some_and(|o| o.kind != Kind::Group)
     }
@@ -112,7 +112,10 @@ impl Transmitter {
     /// Takes 8 kHz audio and adds a message for every full 60 ms.
     pub fn push(&mut self, samples: &[i16], out: &mut Vec<Vec<u8>>) {
         let Some(over) = &mut self.over else { return };
-        let most = if over.kind == Kind::Duplex { u32::MAX } else { (over.limit.as_millis() / 60) as u32 };
+        let most = if over.kind == Kind::Duplex { u32::MAX } else { u32::try_from(over.limit.as_millis() / 60).unwrap_or(u32::MAX) };
+        if over.blocks >= most {
+            return;
+        }
         over.pending.extend_from_slice(samples);
         let mut used = 0;
         while over.pending.len() - used >= BLOCK_SAMPLES && over.blocks < most {
@@ -131,14 +134,14 @@ impl Transmitter {
     /// Whether the time-out timer has run out, by audio sent or by the clock.
     pub fn overdue(&self, now: Instant) -> bool {
         self.over.as_ref().filter(|o| o.kind != Kind::Duplex).is_some_and(|o| {
-            u128::from(o.blocks) >= o.limit.as_millis() / 60 || now.duration_since(o.started) >= o.limit + Duration::from_secs(1)
+            u128::from(o.blocks) >= o.limit.as_millis() / 60 || now.duration_since(o.started) >= o.limit.saturating_add(Duration::from_secs(1))
         })
     }
 
     /// Sends what is left, padded with silence, and ends the transmission.
     pub fn stop(&mut self, out: &mut Vec<Vec<u8>>) -> Option<Sent> {
         let left = self.over.as_ref()?.pending.len();
-        if left > 0 {
+        if left > 0 && !left.is_multiple_of(BLOCK_SAMPLES) {
             self.push(&vec![0; BLOCK_SAMPLES - left % BLOCK_SAMPLES], out);
         }
         let over = self.over.take()?;

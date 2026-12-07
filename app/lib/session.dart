@@ -398,7 +398,16 @@ class Session extends ChangeNotifier {
   /// Opens a web page in the computer's own browser.
   final Future<void> Function(String url) browse;
 
+  @visibleForTesting
+  static void checkWebUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http') || uri.host.isEmpty) {
+      throw ArgumentError('Refused address: $url');
+    }
+  }
+
   static Future<void> _openPage(String url) async {
+    checkWebUrl(url);
     final (program, arguments) = Platform.isWindows
         ? ('rundll32', ['url.dll,FileProtocolHandler', url])
         : (Platform.isMacOS ? 'open' : 'xdg-open', [url]);
@@ -407,6 +416,9 @@ class Session extends ChangeNotifier {
 
   /// Where a tip for the author can be left.
   static const supportPage = 'https://buymeacoffee.com/RussellThomas';
+
+  /// FreeSTAR's live dashboard of registered stations on TetraX.
+  static const dashboardPage = 'https://tetra.freestar.network/#stations';
 
   static const _every = Duration(milliseconds: 100);
   static const _listEvery = Duration(milliseconds: 500);
@@ -622,10 +634,13 @@ class Session extends ChangeNotifier {
     }
     final refused = reply['error'] as String?;
     final problem = refused ?? reply['problem'] as String?;
-    if (problem != null) log.add(problem);
+    if (problem != null) _log(problem);
     // A question about progress must not wipe out the answer to something asked.
     if (request['cmd'] != 'status' && request['cmd'] != 'list' || problem != null) replayProblem = problem;
     if (refused != null) {
+      replaying = null;
+      _replayTimer?.cancel();
+      _replayTimer = null;
       notifyListeners();
       return;
     }
@@ -650,9 +665,10 @@ class Session extends ChangeNotifier {
 
   /// Who an ID belongs to, if the list says.
   Person? who(int id) {
-    if (listing.count == 0 || id <= 0) return null;
+    if (listing.count == 0 || id <= 0 || id > 0xffffff) return null;
     if (_people.containsKey(id)) return _people[id];
     final found = _stations({'cmd': 'lookup', 'ids': [id]});
+    if (_people.length >= 2000) _people.clear();
     return _people[id] = found.firstOrNull;
   }
 
@@ -711,8 +727,8 @@ class Session extends ChangeNotifier {
   int? resolve(String text) {
     final value = text.trim().toUpperCase();
     if (RegExp(r'^[0-9]+$').hasMatch(value)) {
-      final n = int.parse(value);
-      return n >= 1 && n <= 0xffffff ? n : null;
+      final n = int.tryParse(value);
+      return n != null && n >= 1 && n <= 0xffffff ? n : null;
     }
     final exact = find(value).where((p) => p.call == value).toList();
     return exact.length == 1 ? exact.single.id : null;
@@ -737,6 +753,8 @@ class Session extends ChangeNotifier {
         _revision = revision;
         _people.clear();
       }
+    } else {
+      listing = Listing(count: listing.count, updated: listing.updated, busy: null, problem: error, auto: listing.auto);
     }
     if (reply != null && listing.busy != null) {
       _listTimer ??= Timer.periodic(_listEvery, (_) => _askList({'cmd': 'status'}));
@@ -752,20 +770,11 @@ class Session extends ChangeNotifier {
     final suffix = essid ?? this.essid;
     final unique = groups.toSet().toList();
     final chosen = unique.contains(talk) ? talk : unique.firstOrNull;
-    if (password.isNotEmpty) _password = password;
-    if (id != this.id) {
-      history.clear();
-      texts.clear();
-      presence.clear();
-      _asked.clear();
-      unread = 0;
-      hasPassword = false;
-      _password = password;
-    }
+    final secret = password.isNotEmpty ? password : (id == this.id ? _password : '');
     final reply = _guard(() => backend.start({
           'id': id,
           'essid': suffix,
-          'password': _password,
+          'password': secret,
           'groups': unique,
           'talk': chosen,
           'remember': remember,
@@ -775,6 +784,15 @@ class Session extends ChangeNotifier {
       notifyListeners();
       return false;
     }
+    if (id != this.id) {
+      history.clear();
+      texts.clear();
+      presence.clear();
+      _asked.clear();
+      unread = 0;
+      hasPassword = false;
+    }
+    _password = secret;
     this.id = id;
     this.essid = suffix;
     this.groups = unique;
@@ -832,16 +850,18 @@ class Session extends ChangeNotifier {
     }
     final refused = reply['error'] as String?;
     if (refused != null) {
-      log.add(refused);
+      _log(refused);
       cast = cast.failed(refused);
-    } else {
-      cast = CastStatus.from(reply);
-    }
-    if (cast.active || cast.searching) {
-      _castTimer ??= Timer.periodic(_castEvery, (_) => _askCast({'cmd': 'status'}));
-    } else {
       _castTimer?.cancel();
       _castTimer = null;
+    } else {
+      cast = CastStatus.from(reply);
+      if (cast.active || cast.searching) {
+        _castTimer ??= Timer.periodic(_castEvery, (_) => _askCast({'cmd': 'status'}));
+      } else {
+        _castTimer?.cancel();
+        _castTimer = null;
+      }
     }
     notifyListeners();
   }
@@ -868,6 +888,7 @@ class Session extends ChangeNotifier {
   /// Disconnects, and replaces the settings with those in the file. Returns
   /// false if it could not.
   bool restoreBackup(String path) {
+    if (engaged) return false;
     if (open) disconnect();
     final before = id;
     if (_askBackup({'cmd': 'restore', 'path': path}) == null) return false;
@@ -877,6 +898,8 @@ class Session extends ChangeNotifier {
     if (id != before) {
       history.clear();
       texts.clear();
+      presence.clear();
+      _asked.clear();
       unread = 0;
     }
     restores++;
@@ -897,7 +920,7 @@ class Session extends ChangeNotifier {
     }
     final refused = reply['error'] as String?;
     if (refused != null) {
-      log.add(refused);
+      _log(refused);
       backups = backups.failed(refused);
     } else {
       final written = reply['written'] as String?;
@@ -956,7 +979,7 @@ class Session extends ChangeNotifier {
     }
     final refused = reply['error'] as String?;
     if (refused != null) {
-      log.add(refused);
+      _log(refused);
       updates = updates.failed(refused);
     } else {
       updates = Updates.from(reply);
@@ -983,7 +1006,11 @@ class Session extends ChangeNotifier {
 
   void _askVoice(Json request) {
     final reply = _guard(() => backend.voice(request));
-    if (reply != null) voice = Voice.from(reply);
+    if (reply != null) {
+      voice = Voice.from(reply);
+    } else {
+      voice = Voice(ready: voice.ready, busy: null, problem: error);
+    }
     if (voice.busy != null) {
       _voiceTimer ??= Timer.periodic(_voiceEvery, (_) => _askVoice({'cmd': 'status'}));
     } else {
@@ -1146,9 +1173,10 @@ class Session extends ChangeNotifier {
   }
 
   void release() {
-    if (!held) return;
-    held = false;
-    _send({'cmd': 'release'});
+    final duplex = call.phase == Phase.connected && call.duplex;
+    if (!held && !(transmitting && !duplex)) return;
+    final sent = _send({'cmd': 'release'});
+    if (sent || !transmitting) held = false;
     notifyListeners();
   }
 
@@ -1193,6 +1221,19 @@ class Session extends ChangeNotifier {
     _ring = null;
     if (open) _guard(backend.stop);
     open = false;
+    _password = '';
+  }
+
+  @override
+  void dispose() {
+    shutDown();
+    theme.dispose();
+    super.dispose();
+  }
+
+  void _log(String line) {
+    log.add(line);
+    if (log.length > _logLength) log.removeRange(0, log.length - _logLength);
   }
 
   void poll() {
@@ -1212,7 +1253,7 @@ class Session extends ChangeNotifier {
     final h = s['heard'] as Json?;
     final next = CallState.from(s['call'] as Json?);
     final wasOnline = online;
-    final before = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, call.phase, call.peer, call.theirs, open);
+    final before = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, heard?.private, call.phase, call.peer, call.duplex, call.theirs, open);
 
     online = s['link'] == 'online';
     transmitting = s['transmitting'] == true;
@@ -1229,7 +1270,7 @@ class Session extends ChangeNotifier {
       error = s['error'] as String?;
       _closed();
     }
-    final after = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, call.phase, call.peer, call.theirs, open);
+    final after = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, heard?.private, call.phase, call.peer, call.duplex, call.theirs, open);
     // While the message panel is open, keep what it offers up to date.
     if (online && messagesOpen) ask(recentStations);
     if (lines.isNotEmpty || notes.isNotEmpty || answers.isNotEmpty || before != after || online != wasOnline) notifyListeners();
@@ -1282,7 +1323,7 @@ class Session extends ChangeNotifier {
     }
   }
 
-  void _send(Json request) => _guard(() => backend.command(request));
+  bool _send(Json request) => _guard(() => backend.command(request)) != null;
 
   /// Runs a request; a refusal or failure becomes a line in the log.
   Json? _guard(Json Function() request) {
@@ -1291,13 +1332,13 @@ class Session extends ChangeNotifier {
       final refused = reply['error'];
       if (refused is String && !reply.containsKey('running')) {
         error = refused;
-        log.add(refused);
+        _log(refused);
         return null;
       }
       return reply;
     } catch (e) {
       error = '$e';
-      log.add('$e');
+      _log('$e');
       return null;
     }
   }
@@ -1318,6 +1359,8 @@ class Session extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     open = false;
+    _password = '';
+    stopReplay();
     _clear();
     // Nothing more will be received to cast.
     if (cast.active) _askCast({'cmd': 'stop'});

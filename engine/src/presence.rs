@@ -28,7 +28,10 @@ pub fn profiles(json: &str) -> Vec<Profile> {
             let registered = match entry.get("status") {
                 Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.0),
                 Some(Value::Bool(b)) => *b,
-                Some(Value::String(s)) => !s.is_empty() && s != "0",
+                Some(Value::String(s)) => {
+                    let t = s.trim();
+                    !t.is_empty() && t != "0" && !t.eq_ignore_ascii_case("false")
+                }
                 _ => false,
             };
             let call = entry
@@ -78,5 +81,7 @@ mod tests {
     fn callsigns_are_cleaned() {
         let got = profiles(r#"{"2345678": {"call": " G4\u001b[31mXYZ/P "}}"#);
         assert_eq!(got[0].call.as_deref(), Some("G431mXYZ/P"));
+        let off = profiles(r#"{"2345678": {"status": "false"}, "3456789": {"status": " 0 "}}"#);
+        assert!(!off[0].on && !off[1].on);
     }
 }

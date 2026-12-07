@@ -41,6 +41,8 @@ class _ShacklineAppState extends State<ShacklineApp> {
     _life = AppLifecycleListener(
       // Never leave the microphone open because a key-up went to another window.
       onInactive: () => widget.session?.release(),
+      onHide: () => widget.session?.release(),
+      onPause: () => widget.session?.release(),
       onExitRequested: () async {
         widget.session?.shutDown();
         return AppExitResponse.exit;

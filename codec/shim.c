@@ -53,6 +53,8 @@ EXPORT void shackline_encode(const short *samples, unsigned char *bits)
     Word16 serial[138], parm[23], synthesis[240];
     int i;
 
+    if (!new_speech)
+        return;
     last_ener_cod = coder_cod;
     last_ener_pit = coder_pit;
     memcpy(new_speech, samples, 240 * sizeof(Word16));

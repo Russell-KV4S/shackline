@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io, thread};
 
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 /// The public half of the key that releases are signed with. The other half stays
 /// on the author's computer.
@@ -38,9 +38,12 @@ fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 /// Whether `signature` is the key's signature of this version with these contents.
 pub fn verify(key: &str, version: &str, sha256: &str, signature: &str) -> bool {
+    if version.is_empty() || version.chars().any(char::is_whitespace) || unhex::<32>(sha256).is_none() {
+        return false;
+    }
     let Some(key) = unhex::<32>(key).and_then(|k| VerifyingKey::from_bytes(&k).ok()) else { return false };
     let Some(signature) = unhex::<64>(signature) else { return false };
-    key.verify(statement(version, sha256).as_bytes(), &Signature::from_bytes(&signature)).is_ok()
+    key.verify_strict(statement(version, sha256).as_bytes(), &Signature::from_bytes(&signature)).is_ok()
 }
 
 /// A new signing key: the secret half and the public half.
@@ -52,6 +55,12 @@ pub fn new_key() -> Result<(String, String), String> {
 
 /// The signature, and the public half of the key that made it.
 pub fn sign(secret: &str, version: &str, sha256: &str) -> Result<(String, String), String> {
+    if version.is_empty() || version.chars().any(char::is_whitespace) {
+        return Err("version must not be empty or contain whitespace".into());
+    }
+    if unhex::<32>(sha256).is_none() {
+        return Err("sha256 must be 64 hex characters".into());
+    }
     let key = SigningKey::from_bytes(&unhex::<32>(secret).ok_or("that is not a signing key")?);
     let signature = key.sign(statement(version, sha256).as_bytes());
     Ok((hex(&signature.to_bytes()), hex(key.verifying_key().as_bytes())))
@@ -60,8 +69,12 @@ pub fn sign(secret: &str, version: &str, sha256: &str) -> Result<(String, String
 fn files(folder: &Path, under: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(folder.join(under))? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "refusing symlink in update"));
+        }
         let name = under.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if ft.is_dir() {
             files(folder, &name, found)?;
         } else {
             found.push(name);
@@ -91,7 +104,15 @@ pub fn apply(from: &Path, to: &Path) -> Result<(), String> {
     if new.is_empty() {
         return Err("there is nothing to install".into());
     }
-    let backup = to.join(BACKUP);
+    // Clear any stale backups from earlier runs.
+    if let Ok(entries) = fs::read_dir(to) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(BACKUP) {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let backup = to.join(format!("{BACKUP}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&backup);
     // What has been done: the file, and whether an old one was moved aside.
     let mut done: Vec<(&PathBuf, bool)> = Vec::new();
@@ -113,17 +134,26 @@ pub fn apply(from: &Path, to: &Path) -> Result<(), String> {
         patiently(|| fs::copy(from.join(name), &target)).map_err(failed)?;
         Ok(())
     });
+    let mut restored = true;
     if result.is_err() {
         for (name, moved) in done.iter().rev() {
             let target = to.join(name);
-            let _ = fs::remove_file(&target);
-            if *moved {
-                let _ = patiently(|| fs::rename(backup.join(name), &target));
+            let removed = patiently(|| match fs::remove_file(&target) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            });
+            if removed.is_err() {
+                restored = false;
+            }
+            if *moved && patiently(|| fs::rename(backup.join(name), &target)).is_err() {
+                restored = false;
             }
         }
     }
-    // Left behind if something in it is still in use; the next update clears it.
-    let _ = fs::remove_dir_all(&backup);
+    // Only discard the backup if installation succeeded or every original file was put back.
+    if result.is_ok() || restored {
+        let _ = fs::remove_dir_all(&backup);
+    }
     result
 }
 
@@ -134,14 +164,20 @@ mod tests {
     #[test]
     fn accepts_only_the_signed_version_and_contents() {
         let (secret, public) = new_key().unwrap();
-        let (signature, same) = sign(&secret, "1.2.3", "abc").unwrap();
+        let sha = "ab".repeat(32);
+        let other_sha = "cd".repeat(32);
+        let (signature, same) = sign(&secret, "1.2.3", &sha).unwrap();
         assert_eq!(public, same);
-        assert!(verify(&public, "1.2.3", "abc", &signature));
-        assert!(!verify(&public, "1.2.4", "abc", &signature));
-        assert!(!verify(&public, "1.2.3", "abd", &signature));
-        assert!(!verify(&new_key().unwrap().1, "1.2.3", "abc", &signature));
-        assert!(!verify(&public, "1.2.3", "abc", "00"));
-        assert!(!verify("not a key", "1.2.3", "abc", &signature));
+        assert!(verify(&public, "1.2.3", &sha, &signature));
+        assert!(!verify(&public, "1.2.4", &sha, &signature));
+        assert!(!verify(&public, "1.2.3", &other_sha, &signature));
+        assert!(!verify(&new_key().unwrap().1, "1.2.3", &sha, &signature));
+        assert!(!verify(&public, "1.2.3", &sha, "00"));
+        assert!(!verify("not a key", "1.2.3", &sha, &signature));
+        assert!(!verify(&public, "1.2.3\n", &sha, &signature));
+        assert!(!verify(&public, "1.2.3", "abc", &signature));
+        assert!(sign(&secret, "1.2.3", "abc").is_err());
+        assert!(sign(&secret, "1.2.3\n", &sha).is_err());
     }
 
     #[test]
@@ -168,7 +204,7 @@ mod tests {
         assert_eq!(fs::read_to_string(at.join("to/app.exe")).unwrap(), "new");
         assert_eq!(fs::read_to_string(at.join("to/data/more")).unwrap(), "added");
         assert_eq!(fs::read_to_string(at.join("to/data/mine")).unwrap(), "kept");
-        assert!(!at.join("to").join(BACKUP).exists());
+        assert!(!fs::read_dir(at.join("to")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(BACKUP)));
         let _ = fs::remove_dir_all(at);
     }
 

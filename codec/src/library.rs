@@ -64,7 +64,10 @@ mod system {
         fn dlerror() -> *const c_char;
     }
 
-    /// Resolve everything at once.
+    /// Resolve everything at once without leaking symbols globally.
+    #[cfg(target_os = "macos")]
+    const NOW: c_int = 2 | 4;
+    #[cfg(not(target_os = "macos"))]
     const NOW: c_int = 2;
 
     pub fn open(path: &Path) -> Result<usize, String> {

@@ -52,8 +52,14 @@ fn api() -> Option<Api> {
     let mut slot = loaded();
     if slot.is_none() {
         let file = folder()?.join(FILE);
-        if file.is_file() {
-            *slot = Api::open(&file).ok();
+        if file.is_file()
+            && let Ok(loaded_api) = Api::open(&file)
+        {
+            if fingerprint(loaded_api) == FINGERPRINT {
+                *slot = Some(loaded_api);
+            } else {
+                loaded_api.close();
+            }
         }
     }
     *slot
@@ -98,7 +104,7 @@ pub fn set_up(step: &mut dyn FnMut(Step)) -> Result<(), String> {
         return Ok(());
     }
     let folder = folder().ok_or("no folder to build the codec in")?;
-    let work = folder.join("work");
+    let work = folder.join(format!("work-{}", std::process::id()));
     let result = build_into(&folder, &work, step);
     // Nothing but the built library is kept.
     let _ = fs::remove_dir_all(&work);
@@ -108,26 +114,23 @@ pub fn set_up(step: &mut dyn FnMut(Step)) -> Result<(), String> {
 fn build_into(folder: &Path, work: &Path, step: &mut dyn FnMut(Step)) -> Result<(), String> {
     let built = setup::build(work, FILE, step)?;
     step(Step::Checking);
-    let file = folder.join(FILE);
-    fs::copy(&built, &file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let checked = Api::open(&file).and_then(|api| {
-        if fingerprint(api) == FINGERPRINT {
-            Ok(api)
-        } else {
-            api.close();
-            Err("the codec built here does not compute as ETSI's does, so it was not kept".into())
-        }
-    });
-    match checked {
-        Ok(api) => {
-            *loaded() = Some(api);
-            Ok(())
-        }
-        Err(e) => {
-            let _ = fs::remove_file(&file);
-            Err(e)
-        }
+    // Verify the freshly built library inside `work` before installing it atomically.
+    let checked = Api::open(&built)?;
+    let matches = fingerprint(checked) == FINGERPRINT;
+    checked.close();
+    if !matches {
+        return Err("the codec built here does not compute as ETSI's does, so it was not kept".into());
     }
+    let mut slot = loaded();
+    let file = folder.join(FILE);
+    let part = folder.join(format!("{FILE}.part"));
+    fs::copy(&built, &part).map_err(|e| format!("{}: {e}", file.display()))?;
+    if let Err(e) = fs::rename(&part, &file) {
+        let _ = fs::remove_file(&part);
+        return Err(format!("{}: {e}", file.display()));
+    }
+    *slot = Some(Api::open(&file)?);
+    Ok(())
 }
 
 /// The reference code works in global variables, some shared by both sides, so calls take turns.

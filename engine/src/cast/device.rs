@@ -68,7 +68,7 @@ impl ServerCertVerifier for AnyDevice {
 
 type Tls = StreamOwned<ClientConnection, TcpStream>;
 
-fn open(address: SocketAddr) -> Result<Tls, String> {
+fn open(address: SocketAddr, stop: &AtomicBool) -> Result<Tls, String> {
     let unreachable = |e: std::io::Error| format!("cannot reach the device: {e}");
     let mut socket = TcpStream::connect_timeout(&address, CONNECT).map_err(unreachable)?;
     socket.set_read_timeout(Some(CONNECT)).map_err(unreachable)?;
@@ -83,7 +83,11 @@ fn open(address: SocketAddr) -> Result<Tls, String> {
         .with_custom_certificate_verifier(Arc::new(AnyDevice(provider)))
         .with_no_client_auth();
     let mut tls = ClientConnection::new(Arc::new(config), ServerName::from(address.ip())).map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + CONNECT;
     while tls.is_handshaking() {
+        if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return Err("stopped".into());
+        }
         tls.complete_io(&mut socket).map_err(unreachable)?;
     }
     // From here on reads only wait a moment, so that audio keeps flowing.
@@ -233,7 +237,10 @@ fn run_channel(channel: &mut Channel, session: &mut Session, address: SocketAddr
             if server.fetched() {
                 let (since, sent) = flowing.get_or_insert((now, 0));
                 let due = (now - *since).as_millis() as usize * SAMPLE_RATE as usize / 1000;
-                if due > *sent {
+                if due.saturating_sub(*sent) > SAMPLE_RATE as usize {
+                    *since = now;
+                    *sent = 0;
+                } else if due > *sent {
                     server.send(&feed.take(due - *sent));
                     *sent = due;
                 }
@@ -253,7 +260,7 @@ fn run_channel(channel: &mut Channel, session: &mut Session, address: SocketAddr
 
 /// Runs a session until `stop` is set, or it fails, for which the reason is given.
 pub fn run(address: SocketAddr, stop: &AtomicBool, feed: &mut dyn Feed) -> Result<(), String> {
-    let mut channel = Channel { tls: open(address)?, arrived: Vec::new(), request: 0 };
+    let mut channel = Channel { tls: open(address, stop)?, arrived: Vec::new(), request: 0 };
     let mut session = Session::default();
     let result = run_channel(&mut channel, &mut session, address, stop, feed);
     feed.playing(false);

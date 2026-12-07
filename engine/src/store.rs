@@ -139,8 +139,11 @@ fn file() -> io::Result<PathBuf> {
     file_in("Shackline")
 }
 
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// The saved settings, or the defaults if there are none that can be read.
 pub fn load() -> Settings {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let data = file().and_then(fs::read).or_else(|e| match e.kind() {
         io::ErrorKind::NotFound => file_in(OLD_NAME).and_then(fs::read),
         _ => Err(e),
@@ -149,11 +152,31 @@ pub fn load() -> Settings {
 }
 
 pub fn save(settings: &Settings) -> io::Result<()> {
+    use std::io::Write;
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = file()?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, serde_json::to_vec_pretty(settings)?)?;
+    let part = path.with_extension(format!("part.{}", std::process::id()));
+    let data = serde_json::to_vec_pretty(settings)?;
+    {
+        let mut f = fs::File::create(&part)?;
+        f.write_all(&data)?;
+        f.sync_all()?;
+    }
+    let mut result = fs::rename(&part, &path);
+    for wait in 1..=5 {
+        if result.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15 * wait));
+        result = fs::rename(&part, &path);
+    }
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result?;
     backup::saved(settings);
     Ok(())
 }
@@ -198,8 +221,11 @@ pub fn set_password(id: u32, password: &str) -> Result<(), String> {
 }
 
 pub fn forget_password(id: u32) -> Result<(), String> {
-    if !testing() {
-        delete(OLD_NAME, id)?;
+    let old = if !testing() { delete(OLD_NAME, id).err() } else { None };
+    let current = delete("Shackline", id).err();
+    match (old, current) {
+        (None, None) => Ok(()),
+        (Some(e), None) | (None, Some(e)) => Err(e),
+        (Some(a), Some(b)) => Err(format!("{a}; {b}")),
     }
-    delete("Shackline", id)
 }

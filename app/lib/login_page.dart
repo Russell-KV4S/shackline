@@ -25,9 +25,18 @@ class _LoginPageState extends State<LoginPage> {
   final _password = TextEditingController();
   late final _callsign = TextEditingController(text: widget.session.callsign);
   late bool _remember = widget.session.remember;
+  late String _seenCallsign = widget.session.callsign;
+  late bool _seenHasPassword = widget.session.hasPassword;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_syncFromSettings);
+  }
 
   @override
   void dispose() {
+    widget.session.removeListener(_syncFromSettings);
     _id.dispose();
     _essid.dispose();
     _groups.dispose();
@@ -36,10 +45,29 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  void _syncFromSettings() {
+    if (!mounted) return;
+    final s = widget.session;
+    var changed = false;
+    if (s.callsign != _seenCallsign) {
+      _seenCallsign = s.callsign;
+      _callsign.text = s.callsign;
+    }
+    if (s.hasPassword != _seenHasPassword) {
+      _seenHasPassword = s.hasPassword;
+      if (!s.hasPassword && !s.remember && _remember) {
+        _remember = false;
+        changed = true;
+      }
+    }
+    if (changed) setState(() {});
+  }
+
   /// Whether the password saved or already typed will do.
   bool get _known => widget.session.hasPassword && _id.text == '${widget.session.id}';
 
   void _connect() {
+    if (!widget.session.voice.ready) return;
     if (!_form.currentState!.validate()) return;
     widget.session.setCallsign(_callsign.text);
     widget.session.connect(

@@ -69,8 +69,17 @@ struct Start {
 
 fn start(request: &str) -> Result<Value, String> {
     let s: Start = serde_json::from_str(request).map_err(|e| format!("request not understood: {e}"))?;
-    if !shackline_codec::ready() {
+    if !voice::status().ready {
         return Err(NO_VOICE.into());
+    }
+    if !(1_000_000..=9_999_999).contains(&s.id) {
+        return Err("the DMR ID must be 7 digits; an ESSID goes in its own box".into());
+    }
+    if s.essid != 0 && !(1..=99).contains(&s.essid) {
+        return Err("an ESSID is a number from 01 to 99".into());
+    }
+    if s.groups.iter().chain(&s.talk).any(|&g| g == 0 || g > 0xff_ffff) {
+        return Err("a talkgroup number must be between 1 and 16777215".into());
     }
     let password = if s.password.is_empty() {
         store::password(s.id).ok_or("a password is needed")?
@@ -79,14 +88,15 @@ fn start(request: &str) -> Result<Value, String> {
     };
     let send = s.send.map(|path| record::read_wav(path.as_ref()).map_err(|e| format!("{path}: {e}"))).transpose()?;
     let folder = store::recordings_folder();
-    let before = store::load();
-    let settings = store::Settings { id: s.id, essid: s.essid, groups: s.groups.clone(), talk: s.talk, remember: s.remember, ..before.clone() };
-
-    let mut running = engine();
-    if let Some(old) = running.take() {
+    let old = engine().take();
+    if let Some(old) = old {
         old.stop();
     }
-    *running = Some(Engine::start(Options {
+    let before = store::load();
+    let settings = store::Settings { id: s.id, essid: s.essid, groups: s.groups.clone(), talk: s.talk, remember: s.remember, ..before.clone() };
+    settings.apply_audio();
+
+    *engine() = Some(Engine::start(Options {
         server: s.server.unwrap_or_else(|| SERVER.into()),
         issi: s.id,
         essid: (s.essid != 0).then_some(s.essid),
@@ -101,13 +111,16 @@ fn start(request: &str) -> Result<Value, String> {
         remember: s.remember,
     })?);
     // A password no longer to be remembered goes at once.
-    let mut warning = None;
-    if before.remember && (!s.remember || before.id != s.id) {
-        warning = store::forget_password(before.id).err();
+    let mut warnings = Vec::new();
+    if before.remember && (!s.remember || before.id != s.id)
+        && let Err(e) = store::forget_password(before.id)
+    {
+        warnings.push(e);
     }
     if let Err(e) = store::save(&settings) {
-        warning = Some(e.to_string());
+        warnings.push(e.to_string());
     }
+    let warning = (!warnings.is_empty()).then(|| warnings.join("; "));
     Ok(json!({ "ok": true, "warning": warning }))
 }
 
@@ -143,6 +156,9 @@ fn command(request: &str) -> Result<Value, String> {
         Request::Hangup => Command::HangUp,
         Request::Group { id } => {
             let id = number(id)?;
+            if engine().is_none() {
+                return Err("not connected".into());
+            }
             let mut settings = store::load();
             settings.talk = Some(id);
             // Remembering the choice is a convenience; failing to is not worth a message.
@@ -365,8 +381,12 @@ fn reveal(path: &std::path::Path) -> Result<(), String> {
     #[cfg(windows)]
     let started = {
         use std::os::windows::process::CommandExt;
-        // Explorer reads its argument its own way; a Windows file name cannot hold a quote.
-        Program::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn()
+        let shown = path.display().to_string();
+        if shown.contains('"') || shown.chars().any(char::is_control) {
+            return Err("the file path cannot be shown".into());
+        }
+        let explorer = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows")).join("explorer.exe");
+        Program::new(explorer).raw_arg(format!("/select,\"{shown}\"")).spawn()
     };
     #[cfg(target_os = "macos")]
     let started = Program::new("open").arg("-R").arg(path).spawn();
@@ -628,11 +648,12 @@ fn backups(request: &str) -> Result<Value, String> {
                 extra.insert("before".into(), before.display().to_string().into());
             }
             close();
-            if let Some(id) = backup::forgets(&settings, &next) {
-                store::forget_password(id)?;
-            }
+            let forgotten = backup::forgets(&settings, &next);
             settings = next;
             keep(&settings)?;
+            if let Some(id) = forgotten {
+                store::forget_password(id)?;
+            }
             settings.apply_audio();
             library()?.limit(settings.most_recordings()).map_err(|e| e.to_string())?;
         }

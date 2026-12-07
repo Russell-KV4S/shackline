@@ -37,26 +37,80 @@ class _RadioPageState extends State<RadioPage> {
   /// The menu, opened over a narrow window.
   bool _menuOver = false;
 
+  /// Why the dashboard could not be opened.
+  String? _dashboardProblem;
+  bool _wasIncoming = false;
+
   Session get session => widget.session;
 
   @override
+  void initState() {
+    super.initState();
+    _wasIncoming = session.call.phase == Phase.incoming;
+    session.addListener(_watchIncoming);
+    HardwareKeyboard.instance.addHandler(_hardwareKey);
+  }
+
+  @override
+  void didUpdateWidget(RadioPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      oldWidget.session.removeListener(_watchIncoming);
+      _wasIncoming = widget.session.call.phase == Phase.incoming;
+      widget.session.addListener(_watchIncoming);
+    }
+  }
+
+  void _watchIncoming() {
+    final incoming = session.call.phase == Phase.incoming;
+    if (incoming && !_wasIncoming && mounted) {
+      Navigator.of(context).popUntil((r) => r.isFirst);
+    }
+    _wasIncoming = incoming;
+  }
+
+  @override
   void dispose() {
+    session.removeListener(_watchIncoming);
+    HardwareKeyboard.instance.removeHandler(_hardwareKey);
+    session.release();
     _number.dispose();
     _compose.dispose();
     super.dispose();
   }
 
+  bool get _canTalk =>
+      session.online &&
+      switch (session.call.phase) {
+        Phase.idle => session.talkGroup != null,
+        Phase.connected => !session.call.theirs,
+        _ => false,
+      };
+
   /// The space bar is a talk button, except while typing.
-  KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event.logicalKey != LogicalKeyboardKey.space) return KeyEventResult.ignored;
+  bool _hardwareKey(KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.space) return false;
     if (event is KeyUpEvent) {
-      session.talkUp();
-      return KeyEventResult.handled;
+      if (session.held) {
+        session.talkUp();
+        return true;
+      }
+      return false;
     }
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return false;
     final typing = FocusManager.instance.primaryFocus?.context?.findAncestorStateOfType<EditableTextState>() != null;
-    if (typing) return KeyEventResult.ignored;
-    if (event is KeyDownEvent && !session.call.duplex) session.talkDown();
-    return KeyEventResult.handled;
+    if (typing) return false;
+    if (event is KeyRepeatEvent) return _canTalk;
+    if (event is KeyDownEvent && _canTalk) {
+      if (session.call.phase == Phase.connected && session.call.duplex) {
+        session.toggleMute();
+      } else {
+        session.talkDown();
+      }
+      return true;
+    }
+    return false;
   }
 
   void _dial(bool duplex) {
@@ -69,9 +123,15 @@ class _RadioPageState extends State<RadioPage> {
   }
 
   Future<void> _addGroup() async {
+    session.release();
     final text = await showDialog<String>(context: context, builder: (_) => const _AddGroup());
+    if (!mounted || !_changeable) return;
     final added = parseGroups(text ?? '');
     if (added == null || added.isEmpty) return;
+    if (added.every(session.groups.contains)) {
+      session.selectGroup(added.first);
+      return;
+    }
     session.setGroups([...session.groups, ...added], talk: added.first);
   }
 
@@ -102,12 +162,14 @@ class _RadioPageState extends State<RadioPage> {
     if (_docks) {
       session.setMenuOpen(show);
     } else {
+      if (show) session.release();
       if (show && session.messagesOpen) session.setMessagesOpen(false);
       setState(() => _menuOver = show);
     }
   }
 
   void _showMessages(bool show) {
+    if (show && !_messagesDock) session.release();
     if (show) setState(() => _menuOver = false);
     session.setMessagesOpen(show);
   }
@@ -125,6 +187,17 @@ class _RadioPageState extends State<RadioPage> {
     _showMessages(true);
   }
 
+  Future<void> _openDashboard() async {
+    session.release();
+    String? problem;
+    try {
+      await session.browse(Session.dashboardPage);
+    } catch (e) {
+      problem = 'Could not open your browser: $e';
+    }
+    if (mounted) setState(() => _dashboardProblem = problem);
+  }
+
   @override
   Widget build(BuildContext context) {
     final menuDocked = _docks && session.menuOpen;
@@ -132,11 +205,8 @@ class _RadioPageState extends State<RadioPage> {
     final messagesDocked = session.messagesOpen && _messagesDock;
     final messagesOver = session.messagesOpen && !_messagesDock;
     final width = MediaQuery.sizeOf(context).width;
-    return Focus(
-      autofocus: true,
-      onKeyEvent: _key,
-      child: Scaffold(
-        appBar: TopBar(
+    return Scaffold(
+      appBar: TopBar(
           id: session.id,
           callsign: session.shownCallsign,
           leading: IconButton(
@@ -207,7 +277,6 @@ class _RadioPageState extends State<RadioPage> {
             ],
           ),
         ),
-      ),
     );
   }
 
@@ -271,6 +340,23 @@ class _RadioPageState extends State<RadioPage> {
               ),
             ),
             Divider(height: 1, color: context.colours.edge),
+            Tooltip(
+              message: 'Opens ${Session.dashboardPage} in your browser',
+              child: _footer(
+                Icons.open_in_new,
+                'TetraX dashboard',
+                () {
+                  setState(() => _menuOver = false);
+                  _openDashboard();
+                },
+                key: const Key('dashboard'),
+              ),
+            ),
+            if (_dashboardProblem != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(_dashboardProblem!, style: TextStyle(color: context.colours.red, fontSize: 12)),
+              ),
             _footer(Icons.settings_outlined, 'Settings', () {
               setState(() => _menuOver = false);
               openSettings(context, session);
@@ -282,7 +368,8 @@ class _RadioPageState extends State<RadioPage> {
     );
   }
 
-  Widget _footer(IconData icon, String label, VoidCallback act) => InkWell(
+  Widget _footer(IconData icon, String label, VoidCallback act, {Key? key}) => InkWell(
+        key: key,
         onTap: act,
         child: SizedBox(
           height: 46,
@@ -291,7 +378,7 @@ class _RadioPageState extends State<RadioPage> {
             children: [
               const SizedBox(width: 4),
               Icon(icon, size: 19, color: context.colours.soft),
-              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
             ],
           ),
         ),
@@ -450,15 +537,17 @@ class _Banner extends StatelessWidget {
       return _frame(context, context.colours.red, context.colours.redWash, 'Transmitting', 'TG ${session.talkGroup}', 'You are on the air', 'Group call');
     }
     if (heard != null) {
+      final label = session.label(heard.source);
       return _frame(
         context,
         context.colours.accent,
         context.colours.accentWash,
         'Receiving',
-        session.label(heard.source),
+        label,
         heard.private ? 'Individual call' : 'Talkgroup ${heard.group}',
         heard.private ? 'To you' : 'Group call',
         who: identity(session.who(heard.source), place: true),
+        useMono: label != '${heard.source}',
       );
     }
     return _frame(context, context.colours.soft, context.colours.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', session.scan ? 'Selected to transmit' : 'Scan off');
@@ -480,8 +569,8 @@ class _Banner extends StatelessWidget {
 
   /// [big] is set large in the station face unless it is a word. [who] says who a
   /// callsign shown there belongs to.
-  Widget _frame(BuildContext context, Color colour, Color wash, String state, String big, String right, String under, {String? who}) {
-    final number = who != null || int.tryParse(big) != null || big.startsWith('TG ');
+  Widget _frame(BuildContext context, Color colour, Color wash, String state, String big, String right, String under, {String? who, bool useMono = false}) {
+    final number = who != null || useMono || int.tryParse(big) != null || big.startsWith('TG ');
     final headline = FittedBox(
       fit: BoxFit.scaleDown,
       alignment: Alignment.centerLeft,
@@ -588,7 +677,7 @@ String _clockTime(DateTime t) => '${'${t.hour}'.padLeft(2, '0')}:${'${t.minute}'
 String _length(Over o) {
   final end = o.end;
   if (end == null) return 'now';
-  final seconds = end.difference(o.start).inSeconds;
+  final seconds = end.difference(o.start).inSeconds.clamp(0, 1 << 30);
   return '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
 }
 
@@ -893,6 +982,7 @@ class _AddGroup extends StatefulWidget {
 
 class _AddGroupState extends State<_AddGroup> {
   final _text = TextEditingController();
+  String? _problem;
 
   @override
   void dispose() {
@@ -900,7 +990,14 @@ class _AddGroupState extends State<_AddGroup> {
     super.dispose();
   }
 
-  void _done() => Navigator.pop(context, _text.text);
+  void _done() {
+    final parsed = parseGroups(_text.text);
+    if (parsed == null || parsed.isEmpty) {
+      setState(() => _problem = 'Enter a talkgroup number between 1 and 16777215');
+      return;
+    }
+    Navigator.pop(context, _text.text);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -909,9 +1006,12 @@ class _AddGroupState extends State<_AddGroup> {
       content: TextField(
         controller: _text,
         autofocus: true,
-        decoration: boxed(context, 'Talkgroup number', helper: 'The connection restarts to join it'),
+        decoration: boxed(context, 'Talkgroup number', helper: 'The connection restarts to join it').copyWith(errorText: _problem),
         keyboardType: TextInputType.number,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
+        onChanged: (_) {
+          if (_problem != null) setState(() => _problem = null);
+        },
         onSubmitted: (_) => _done(),
       ),
       actions: [

@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver as Queue, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -86,7 +86,10 @@ fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
 pub struct Engine {
+    generation: u64,
     stop: Arc<AtomicBool>,
     keys: Sender<Command>,
     shared: Arc<Mutex<Shared>>,
@@ -107,10 +110,14 @@ impl Engine {
         if options.groups.iter().chain(&options.talk).any(|&g| g == 0 || g > 0xff_ffff) {
             return Err("a talkgroup number must be between 1 and 16777215".into());
         }
+        let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Mutex::new(Shared::default()));
         let sink = shared.clone();
         set_log_sink(Some(Box::new(move |line| {
+            if GENERATION.load(Ordering::Acquire) != generation {
+                return;
+            }
             let mut s = lock(&sink);
             if s.log.len() >= LOG {
                 s.log.pop_front();
@@ -122,14 +129,14 @@ impl Engine {
         let thread = thread::Builder::new()
             .name("shackline".into())
             .spawn(move || {
-                let _end = End(state.clone());
+                let _end = End(state.clone(), generation);
                 if let Err(why) = run(options, typed, &flag, &state) {
                     say(format!("stopped: {why}"));
                     lock(&state).error = Some(why);
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Engine { stop, keys, shared, thread })
+        Ok(Engine { generation, stop, keys, shared, thread })
     }
 
     pub fn command(&self, command: Command) {
@@ -153,17 +160,22 @@ impl Engine {
         if self.thread.is_finished() {
             let _ = self.thread.join();
         }
-        set_log_sink(Some(Box::new(|_| {})));
+        if GENERATION.load(Ordering::Acquire) == self.generation {
+            set_log_sink(Some(Box::new(|_| {})));
+        }
     }
 }
 
 /// Marks the connection as stopped however its thread ends.
-struct End(Arc<Mutex<Shared>>);
+struct End(Arc<Mutex<Shared>>, u64);
 
 impl Drop for End {
     fn drop(&mut self) {
-        replay::on_air(false);
-        cast::on_air(false, false);
+        if GENERATION.load(Ordering::Acquire) == self.1 {
+            replay::on_air(false);
+            cast::on_air(false, false);
+            audio::set_on_air(false);
+        }
         let mut s = lock(&self.0);
         s.link = Link::Stopped;
         s.status = Status::default();

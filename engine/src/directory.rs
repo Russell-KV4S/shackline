@@ -56,12 +56,13 @@ fn path() -> Result<PathBuf, String> {
 }
 
 fn source() -> Option<String> {
-    match env::var(TEST_SOURCE) {
-        Ok(test) => Some(test),
-        // Tests never reach the real site.
-        Err(_) if store::testing() => None,
-        Err(_) => Some(directory::SOURCE.into()),
+    if cfg!(feature = "test-hooks") && store::testing() {
+        return env::var(TEST_SOURCE).ok();
     }
+    if store::testing() {
+        return None;
+    }
+    Some(directory::SOURCE.into())
 }
 
 fn written(path: &Path) -> Option<u64> {
@@ -74,11 +75,14 @@ fn stale(updated: Option<u64>) -> bool {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, String> {
-    let size = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
-    if size > directory::LARGEST {
+    use std::io::Read;
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut data = Vec::new();
+    file.take(directory::LARGEST + 1).read_to_end(&mut data).map_err(|e| format!("{}: {e}", path.display()))?;
+    if data.len() as u64 > directory::LARGEST {
         return Err(format!("{} is too large to be the list", path.display()));
     }
-    fs::read(path).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(data)
 }
 
 /// Takes `data` into use, and keeps a copy. A copy already there is only replaced
@@ -86,12 +90,21 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
 fn adopt(data: &[u8]) -> Result<(), String> {
     let list = Directory::parse(data)?;
     let path = path()?;
-    let part = path.with_extension("part");
-    let kept = path
-        .parent()
-        .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::write(&part, data))
-        .and_then(|()| fs::rename(&part, &path));
+    let part = path.with_extension(format!("part.{}", std::process::id()));
+    let kept = path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&part, data)).and_then(|()| {
+        let mut r = fs::rename(&part, &path);
+        for wait in 1..=5 {
+            if r.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(15 * wait));
+            r = fs::rename(&part, &path);
+        }
+        if r.is_err() {
+            let _ = fs::remove_file(&part);
+        }
+        r
+    });
     with(|s| {
         s.list = Arc::new(list);
         s.revision += 1;
@@ -174,7 +187,7 @@ pub fn update() {
 
 /// Takes the list from a file the user has downloaded.
 pub fn import(file: PathBuf) {
-    start();
+    with(|s| s.started = true);
     run(Work::Importing, move || adopt(&read(&file)?));
 }
 

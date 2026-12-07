@@ -81,14 +81,18 @@ class StationField extends StatelessWidget {
     if (text.isEmpty) return const SizedBox.shrink();
     final soft = TextStyle(fontSize: 12, color: context.colours.soft);
     if (RegExp(r'^[0-9]+$').hasMatch(text)) {
-      final person = session.who(int.parse(text));
+      final id = int.tryParse(text);
+      if (id == null) return const SizedBox.shrink();
+      final person = session.who(id);
       return person == null ? const SizedBox.shrink() : Text('${person.call}  ${person.name}', maxLines: 1, overflow: TextOverflow.ellipsis, style: soft);
     }
     if (session.listing.count == 0) return Text('Callsigns need the list: see Settings. Type the ID.', style: soft);
     if (text.length < 3) return Text('Type at least 3 characters.', style: soft);
     final found = session.find(text);
     if (found.isEmpty) return Text('No such callsign in the list.', style: soft);
-    final chosen = session.resolve(text);
+    final upper = text.toUpperCase();
+    final exact = found.where((p) => p.call == upper).toList();
+    final chosen = exact.length == 1 ? exact.single.id : null;
     if (chosen != null && found.length == 1) {
       return Text(identity(found.single)!, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft);
     }
@@ -98,28 +102,38 @@ class StationField extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (chosen == null) Text('Choose one:', style: soft),
-        for (final p in found)
-          Material(
-            color: context.colours.page,
-            shape: Border(bottom: BorderSide(color: context.colours.rule)),
-            child: InkWell(
-              onTap: () => controller.text = '${p.id}',
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(spacing: 6, children: [
-                      PresenceMark(session.isOn(p.id)),
-                      Flexible(child: Text('${p.call}  ${p.id}', maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
-                    ]),
-                    if (p.name.isNotEmpty || p.place.isNotEmpty)
-                      Text([p.name, p.place].where((s) => s.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
-                  ],
-                ),
-              ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 160),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final p in found)
+                  Material(
+                    color: context.colours.page,
+                    shape: Border(bottom: BorderSide(color: context.colours.rule)),
+                    child: InkWell(
+                      onTap: () => controller.text = '${p.id}',
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(spacing: 6, children: [
+                              PresenceMark(session.isOn(p.id)),
+                              Flexible(child: Text('${p.call}  ${p.id}', maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
+                            ]),
+                            if (p.name.isNotEmpty || p.place.isNotEmpty)
+                              Text([p.name, p.place].where((s) => s.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
+        ),
       ],
     );
   }

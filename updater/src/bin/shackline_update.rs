@@ -3,8 +3,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
 
@@ -13,7 +12,11 @@ use std::{env, fs, io};
 fn main() {
     let given: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [from, to, program, note] = given.as_slice() else { return };
-    let _ = io::stdin().read_to_end(&mut Vec::new());
+    let mut parts = program.components();
+    if !matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) {
+        return;
+    }
+    let _ = io::copy(&mut io::stdin(), &mut io::sink());
     match shackline_updater::apply(from, to) {
         Ok(()) => {
             let _ = fs::remove_file(note);

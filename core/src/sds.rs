@@ -1,13 +1,17 @@
 //! Best-effort reading of text messages (SDS type 4 PDUs, ETSI EN 300 392-2).
 //! The caller should always show the raw octets as well.
 
-use crate::clean;
+use crate::clean_multiline;
 
 /// Returns the text of a message if its layout is one we recognise.
 pub fn text(data: &[u8]) -> Option<String> {
     match *data.first()? {
-        // Simple text messaging: protocol identifier, coding scheme, text.
-        0x02 | 0x09 => decode(*data.get(1)? & 0x7f, data.get(2..)?),
+        // Simple text messaging: protocol identifier, coding scheme, [3-byte timestamp], text.
+        0x02 | 0x09 => {
+            let coding = *data.get(1)?;
+            let start = if coding & 0x80 != 0 { 5 } else { 2 };
+            decode(coding & 0x7f, data.get(start..)?)
+        }
         // Text messaging with the transport layer (SDS-TL).
         0x82 | 0x89 => {
             let flags = *data.get(1)?;
@@ -91,7 +95,7 @@ fn decode(scheme: u8, body: &[u8]) -> Option<String> {
         }
         _ => return None,
     };
-    Some(clean(text.trim_end_matches('\0')))
+    Some(clean_multiline(text.trim_end_matches('\0')))
 }
 
 /// Seven bit characters packed least significant bit first. Basic Latin only is reliable.
@@ -113,10 +117,14 @@ mod tests {
     #[test]
     fn simple_and_transport_text() {
         assert_eq!(text(b"\x02\x01Hello").unwrap(), "Hello");
+        assert_eq!(text(b"\x02\x81\x11\x22\x33Hello").unwrap(), "Hello");
+        assert_eq!(text(b"\x02\x9a\x11\x22\x33\x00H\x00i").unwrap(), "Hi");
         assert_eq!(text(b"\x82\x04\x07\x01Hello").unwrap(), "Hello");
         assert_eq!(text(b"\x82\x00\x07\x81\x00\x00\x00Hi").unwrap(), "Hi");
         assert_eq!(text(b"\x02\x1a\x00H\x00i").unwrap(), "Hi");
         assert_eq!(text(&[0x02, 0x00, 0xe8, 0x32, 0x9b, 0xfd, 0x06]).unwrap(), "hello");
+        let multiline = build("line 1\nline 2", 1, false).unwrap();
+        assert_eq!(text(&multiline).unwrap(), "line 1\nline 2");
     }
 
     #[test]

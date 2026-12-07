@@ -48,7 +48,9 @@ class _CastDialogState extends State<_CastDialog> {
   void initState() {
     super.initState();
     session.addListener(_watch);
-    WidgetsBinding.instance.addPostFrameCallback((_) => session.searchCast());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) session.searchCast();
+    });
   }
 
   @override

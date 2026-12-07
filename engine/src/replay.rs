@@ -45,16 +45,16 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
 
 /// Tells the player whether the microphone is on the air.
 pub fn on_air(on: bool) {
-    ON_AIR.store(on, Ordering::Relaxed);
+    ON_AIR.store(on, Ordering::Release);
     if on {
         stop();
     }
 }
 
 pub fn stop() {
-    let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
     with(|s| {
-        s.turn = turn;
+        s.turn = s.turn.wrapping_add(1);
+        TURN.store(s.turn, Ordering::Release);
         s.playing = None;
     });
 }
@@ -69,40 +69,49 @@ pub fn problem() -> Option<String> {
 }
 
 pub fn play(id: String, path: &Path) -> Result<(), String> {
-    if ON_AIR.load(Ordering::Relaxed) {
+    if ON_AIR.load(Ordering::Acquire) {
         return Err("not while you are transmitting".into());
     }
     let samples = record::read_wav(path).map_err(|e| format!("cannot open the recording: {e}"))?;
-    stop();
-    let turn = TURN.load(Ordering::Relaxed);
     let of = samples.len() as f64 / f64::from(SAMPLE_RATE);
-    with(|s| {
+    let turn = with(|s| {
+        if ON_AIR.load(Ordering::Acquire) {
+            return Err("not while you are transmitting".to_string());
+        }
+        s.turn = s.turn.wrapping_add(1);
+        let turn = s.turn;
+        TURN.store(turn, Ordering::Release);
         s.problem = None;
         s.playing = Some(Playing { id, at: 0.0, of });
-    });
-    thread::Builder::new()
-        .name("replay".into())
-        .spawn(move || {
-            let result = run(&samples, turn);
-            with(|s| {
-                if s.turn == turn {
-                    s.playing = None;
-                    s.problem = result.err();
-                }
-            });
-        })
-        .map(drop)
-        .map_err(|e| e.to_string())
+        Ok(turn)
+    })?;
+    if let Err(e) = thread::Builder::new().name("replay".into()).spawn(move || {
+        let result = run(&samples, turn);
+        with(|s| {
+            if s.turn == turn {
+                s.playing = None;
+                s.problem = result.err();
+            }
+        });
+    }) {
+        with(|s| {
+            if s.turn == turn {
+                s.playing = None;
+            }
+        });
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 fn run(samples: &[i16], turn: u64) -> Result<(), String> {
     let mut speaker = if std::env::var_os(SILENT).is_some() { None } else { Some(audio::Player::open()?) };
     let started = Instant::now();
-    let total = samples.len() * 1000 / SAMPLE_RATE as usize;
+    let total = (samples.len() as u64 * 1000 / u64::from(SAMPLE_RATE)) as usize;
     let (mut given, mut ended) = (0, false);
     let (mut last, mut moved) = (0, Instant::now());
-    while TURN.load(Ordering::Relaxed) == turn {
-        let handed = given * 1000 / SAMPLE_RATE as usize;
+    while TURN.load(Ordering::Acquire) == turn && !ON_AIR.load(Ordering::Acquire) {
+        let handed = (given as u64 * 1000 / u64::from(SAMPLE_RATE)) as usize;
         let waiting = match &speaker {
             Some(p) => p.queued_ms(),
             None => handed.saturating_sub(started.elapsed().as_millis() as usize),
@@ -134,10 +143,31 @@ fn run(samples: &[i16], turn: u64) -> Result<(), String> {
         }
         if ended && waiting == 0 {
             // The last of it is still on its way out of the device.
-            thread::sleep(Duration::from_millis(120));
+            for _ in 0..6 {
+                if TURN.load(Ordering::Acquire) != turn || ON_AIR.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
             break;
         }
         thread::sleep(Duration::from_millis(20));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_air_blocks_play_and_stop_syncs_turn() {
+        on_air(true);
+        let err = play("id".into(), Path::new("nonexistent.wav")).unwrap_err();
+        assert!(err.contains("transmitting"), "{err}");
+        on_air(false);
+        stop();
+        let t1 = TURN.load(Ordering::Acquire);
+        with(|s| assert_eq!(s.turn, t1));
+    }
 }

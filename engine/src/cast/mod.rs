@@ -130,7 +130,13 @@ fn look() -> Result<(), String> {
         return Ok(());
     }
     let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-    let events = daemon.browse(SERVICE).map_err(|e| e.to_string())?;
+    let events = match daemon.browse(SERVICE) {
+        Ok(events) => events,
+        Err(e) => {
+            let _ = daemon.shutdown();
+            return Err(e.to_string());
+        }
+    };
     let mut found = BTreeMap::new();
     let until = Instant::now() + SEARCH;
     while let Some(left) = until.checked_duration_since(Instant::now()) {
@@ -152,7 +158,7 @@ fn look() -> Result<(), String> {
 
 /// Only devices on the local network: their certificates cannot be checked.
 fn local(address: Ipv4Addr) -> bool {
-    address.is_private() || address.is_link_local() || (store::testing() && address.is_loopback())
+    address.is_private() || address.is_link_local() || (cfg!(feature = "test-hooks") && store::testing() && address.is_loopback())
 }
 
 struct Feed {
@@ -200,6 +206,9 @@ fn take(queue: &mut VecDeque<i16>, primed: &mut bool, count: usize) -> Vec<i16> 
 
 /// Starts casting to the device at `address`, ending any earlier session.
 pub fn start(address: &str, port: u16, name: &str) -> Result<(), String> {
+    if port == 0 {
+        return Err("that is not a port number".into());
+    }
     let ip: Ipv4Addr = address.trim().parse().map_err(|_| "that is not an IP address, such as 192.168.1.20")?;
     if !local(ip) {
         return Err("casting is only to a device on your own network".into());

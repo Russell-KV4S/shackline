@@ -297,9 +297,16 @@ impl Talk {
                 false
             }
             Some(Source::Silence { started, sent }) => {
-                let due = (now.duration_since(*started).as_millis() as usize) * 8;
-                self.transmitter.push(&vec![0; due - *sent], out);
-                *sent = due;
+                let due = (now.duration_since(*started).as_millis() as usize).saturating_mul(8);
+                let delta = due.saturating_sub(*sent);
+                if delta > 8000 {
+                    *started = now;
+                    *sent = 0;
+                    self.transmitter.push(&[0; 480], out);
+                } else if delta > 0 {
+                    self.transmitter.push(&vec![0; delta], out);
+                    *sent = due;
+                }
                 false
             }
             None => false,
@@ -375,9 +382,13 @@ impl Station {
         let now = Instant::now();
         match event {
             Event::Connected => {
-                if let Some(keys) = &self.keys {
-                    // Ignore keys pressed while there was no connection.
-                    while keys.try_recv().is_ok() {}
+                let queued: Vec<Command> = self.keys.iter().flat_map(|k| k.try_iter()).collect();
+                for c in queued {
+                    match c {
+                        Command::SelectGroup(_) | Command::Limit(_) | Command::Scan(_) => self.command(c, now, out),
+                        Command::Text { id, .. } => self.note(text::Note::Failed { id, why: "not connected".into() }),
+                        Command::Press | Command::Release | Command::Talk | Command::Call { .. } | Command::Answer | Command::HangUp | Command::Query(_) | Command::Unknown => {}
+                    }
                 }
                 if keyboard() {
                     if let Some(group) = self.talk.as_ref().and_then(|t| t.group) {
@@ -393,9 +404,13 @@ impl Station {
             }
             Event::Received(message) => {
                 if let Some(t) = &mut self.talk
+                    && !matches!(message, proto::Message::CallEnd { state: proto::RELEASE, .. } if t.transmitter.in_call())
                     && t.transmitter.interrupted_by(message)
                 {
                     t.abort("the server gave the channel away");
+                    if let Some(c) = &mut self.calls {
+                        c.set_talking(false);
+                    }
                 }
                 if let Some(n) = self.texts.message(message, uuid::Uuid::new_v4().into_bytes(), out) {
                     self.note(n);
@@ -422,6 +437,13 @@ impl Station {
                 for c in typed {
                     self.command(c, now, out);
                 }
+                let mut notices = Vec::new();
+                if let Some(c) = &mut self.calls {
+                    c.tick(now, out, &mut notices);
+                }
+                for n in notices {
+                    self.notice(n, now);
+                }
                 if let Some(t) = &mut self.talk
                     && t.transmitter.active()
                 {
@@ -432,13 +454,6 @@ impl Station {
                             c.set_talking(false);
                         }
                     }
-                }
-                let mut notices = Vec::new();
-                if let Some(c) = &mut self.calls {
-                    c.tick(now, out, &mut notices);
-                }
-                for n in notices {
-                    self.notice(n, now);
                 }
                 let Station { receiver, sinks, .. } = self;
                 receiver.tick(now, &mut |o| sinks.take(o));
@@ -464,7 +479,9 @@ impl Station {
         }
         self.save_own();
         // The speaker is silenced while we talk, except in full duplex (use a headset).
-        self.sinks.mute = self.talk.as_ref().is_some_and(|t| t.transmitter.active() && !t.transmitter.duplex());
+        let live_half_duplex = self.talk.as_ref().is_some_and(|t| t.transmitter.active() && !t.transmitter.duplex());
+        self.sinks.mute = live_half_duplex;
+        crate::audio::set_on_air(live_half_duplex);
     }
 
     /// Saves what we have finished transmitting.
@@ -558,7 +575,7 @@ impl Station {
 
     /// Tells the receiver which groups to play.
     pub fn tune(&mut self, now: Instant) {
-        let only = if self.scan { None } else { self.talk.as_ref().and_then(|t| t.group) };
+        let only = if self.scan { None } else { Some(self.talk.as_ref().and_then(|t| t.group).unwrap_or(0)) };
         let Station { receiver, sinks, .. } = self;
         receiver.listen_only(only, now, &mut |o| sinks.take(o));
     }
@@ -632,8 +649,12 @@ impl Station {
         let Station { receiver, sinks, talk, .. } = self;
         match notice {
             Notice::Ringing { peer } => say(format!("{peer} is ringing")),
-            Notice::Incoming { peer, duplex: false } => say(hint(&format!("{}*** INCOMING CALL from {peer}", bell()), ": type a and Enter to answer, h and Enter to reject")),
+            Notice::Incoming { peer, duplex: false } => {
+                crate::replay::stop();
+                say(hint(&format!("{}*** INCOMING CALL from {peer}", bell()), ": type a and Enter to answer, h and Enter to reject"));
+            }
             Notice::Incoming { peer, duplex: true } => {
+                crate::replay::stop();
                 say(hint(&format!("{}*** INCOMING FULL DUPLEX CALL from {peer}", bell()), ": type a and Enter to answer, h and Enter to reject"));
                 say("  answering opens your microphone for the whole call; use a headset".into());
             }
@@ -706,5 +727,50 @@ mod tests {
         for wrong in ["c", "c abc", "c 0", "c 99999999", "x", "a b"] {
             assert_eq!(command(wrong), Command::Unknown, "{wrong}");
         }
+    }
+
+    #[test]
+    fn connected_applies_settings_and_drops_ptt() {
+        struct Noop;
+        impl shackline_core::voice::SpeechDecoder for Noop {
+            fn reset(&mut self) {}
+            fn decode(&mut self, _: &[u8; shackline_core::voice::FRAME_BITS], _: bool) -> [i16; shackline_core::voice::FRAME_SAMPLES] {
+                [0; shackline_core::voice::FRAME_SAMPLES]
+            }
+        }
+        impl shackline_core::voice::SpeechEncoder for Noop {
+            fn reset(&mut self) {}
+            fn encode(&mut self, _: &[i16; shackline_core::voice::FRAME_SAMPLES]) -> [u8; shackline_core::voice::FRAME_BITS] {
+                [0; shackline_core::voice::FRAME_BITS]
+            }
+        }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Command::SelectGroup(9990)).unwrap();
+        tx.send(Command::Limit(Duration::from_secs(90))).unwrap();
+        tx.send(Command::Scan(false)).unwrap();
+        tx.send(Command::Press).unwrap();
+        tx.send(Command::Text { id: 42, to: 1234567, group: false, text: "hi".into() }).unwrap();
+
+        let mut station = Station {
+            receiver: Receiver::new(Box::new(Noop)),
+            sinks: Sinks { player: None, recorder: None, mute: false },
+            talk: Some(Talk::new(Transmitter::new(Box::new(Noop), 1111111, Duration::from_secs(60)), Some(91), None)),
+            calls: None,
+            dial: None,
+            keys: Some(rx),
+            texts: Texts::new(1111111),
+            scan: true,
+            notes: Vec::new(),
+            profiles: Vec::new(),
+        };
+        let mut out = Vec::new();
+        station.handle(Event::Connected, &mut out);
+        assert_eq!(station.talk.as_ref().unwrap().group, Some(9990));
+        assert!(!station.scan);
+        assert!(!station.talk.as_ref().unwrap().transmitter.active());
+        assert!(out.is_empty());
+        assert_eq!(station.notes.len(), 1);
+        assert!(matches!(&station.notes[0], text::Note::Failed { id: 42, .. }));
     }
 }

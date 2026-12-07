@@ -18,6 +18,7 @@ Push-Location $project
 try {
     Invoke-Step 'engine' { cargo build --release -p shackline-engine }
     $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
+    if ($LASTEXITCODE -ne 0 -or -not $target) { throw 'reading cargo metadata failed' }
 } finally { Pop-Location }
 
 # Copy the app's sources, keeping what earlier builds left in the work folder.
@@ -25,7 +26,7 @@ robocopy (Join-Path $project 'app') $work /MIR /XD build .dart_tool ephemeral .i
 if ($LASTEXITCODE -ge 8) { throw 'copying the app sources failed' }
 
 $program = Join-Path $work 'build\windows\x64\runner\Release'
-if (Get-Process shackline_app -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$program\*" }) {
+if (Get-Process shackline_app -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$program\", [StringComparison]::OrdinalIgnoreCase) }) {
     throw 'close the Shackline app first'
 }
 

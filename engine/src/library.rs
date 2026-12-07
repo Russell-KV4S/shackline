@@ -122,7 +122,11 @@ impl Library {
     fn write(&self, clips: &[Clip]) -> io::Result<()> {
         fs::create_dir_all(&self.folder)?;
         let part = self.folder.join("index.part");
-        fs::write(&part, serde_json::to_vec_pretty(clips)?)?;
+        {
+            let mut file = fs::File::create(&part)?;
+            file.write_all(&serde_json::to_vec_pretty(clips)?)?;
+            file.sync_all()?;
+        }
         let target = self.folder.join(INDEX);
         // A virus scanner may hold the old index for a moment.
         let mut result = fs::rename(&part, &target);
@@ -133,7 +137,11 @@ impl Library {
             std::thread::sleep(std::time::Duration::from_millis(15 * wait));
             result = fs::rename(&part, &target);
         }
-        REVISION.fetch_add(1, Ordering::Relaxed);
+        if result.is_ok() {
+            REVISION.fetch_add(1, Ordering::Relaxed);
+        } else {
+            let _ = fs::remove_file(&part);
+        }
         result
     }
 
@@ -143,12 +151,12 @@ impl Library {
         }
     }
 
-    fn prune(&self, clips: &mut Vec<Clip>, most: u32) -> bool {
+    fn prune(&self, clips: &mut Vec<Clip>, most: u32, removed: &mut Vec<Clip>) -> bool {
         let most = most.clamp(FEWEST, MOST) as usize;
         let over = clips.len() > most;
         while clips.len() > most {
             if let Some(oldest) = clips.pop() {
-                self.discard(&oldest);
+                removed.push(oldest);
             }
         }
         over
@@ -172,7 +180,7 @@ impl Library {
         unreachable!("endless search")
     }
 
-    fn insert(&self, mut clip: Clip, stem: &str, samples: &[i16], most: u32) -> io::Result<Clip> {
+    fn insert(&self, mut clip: Clip, stem: &str, samples: &[i16], most: u32) -> io::Result<Option<Clip>> {
         let _held = lock();
         let mut clips = self.read()?;
         (clip.file, clip.size) = self.create(stem, samples)?;
@@ -181,9 +189,17 @@ impl Library {
         // By when it began: an over that ends late is not newer than one begun since.
         let at = clips.iter().position(|c| c.time <= clip.time).unwrap_or(clips.len());
         clips.insert(at, clip.clone());
-        self.prune(&mut clips, most);
-        self.write(&clips)?;
-        Ok(clip)
+        let mut removed = Vec::new();
+        self.prune(&mut clips, most, &mut removed);
+        if let Err(e) = self.write(&clips) {
+            self.discard(&clip);
+            return Err(e);
+        }
+        let kept = clips.iter().any(|c| c.id == clip.id);
+        for gone in &removed {
+            self.discard(gone);
+        }
+        Ok(kept.then_some(clip))
     }
 
     /// Keeps a recording, unless it is too short to be one. Returns its file.
@@ -207,8 +223,7 @@ impl Library {
             unheard: !about.sent,
             ..Clip::default()
         };
-        let clip = self.insert(clip, &stem, samples, most)?;
-        Ok(Some(self.folder.join(clip.file)))
+        Ok(self.insert(clip, &stem, samples, most)?.map(|c| self.folder.join(c.file)))
     }
 
     /// Newest first.
@@ -221,41 +236,48 @@ impl Library {
         self.list().ok()?.into_iter().find(|c| c.id == id).map(|c| self.folder.join(c.file))
     }
 
-    fn change(&self, f: impl FnOnce(&mut Vec<Clip>) -> bool) -> io::Result<()> {
+    fn change(&self, f: impl FnOnce(&mut Vec<Clip>, &mut Vec<Clip>) -> bool) -> io::Result<()> {
         let _held = lock();
         let mut clips = self.read()?;
-        if f(&mut clips) { self.write(&clips) } else { Ok(()) }
+        let mut removed = Vec::new();
+        if f(&mut clips, &mut removed) {
+            self.write(&clips)?;
+            for gone in &removed {
+                self.discard(gone);
+            }
+        }
+        Ok(())
     }
 
     pub fn heard(&self, id: &str) -> io::Result<()> {
-        self.change(|clips| clips.iter_mut().find(|c| c.id == id && c.unheard).map(|c| c.unheard = false).is_some())
+        self.change(|clips, _| clips.iter_mut().find(|c| c.id == id && c.unheard).map(|c| c.unheard = false).is_some())
     }
 
     pub fn delete(&self, ids: &[String]) -> io::Result<()> {
         let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
-        self.change(|clips| {
+        self.change(|clips, removed| {
             let before = clips.len();
-            clips.retain(|c| {
-                let gone = ids.contains(c.id.as_str());
-                if gone {
-                    self.discard(c);
+            let mut i = 0;
+            while i < clips.len() {
+                if ids.contains(clips[i].id.as_str()) {
+                    removed.push(clips.remove(i));
+                } else {
+                    i += 1;
                 }
-                !gone
-            });
+            }
             clips.len() != before
         })
     }
 
     pub fn clear(&self) -> io::Result<()> {
-        self.change(|clips| {
-            clips.iter().for_each(|c| self.discard(c));
-            clips.clear();
+        self.change(|clips, removed| {
+            removed.append(clips);
             true
         })
     }
 
     pub fn limit(&self, most: u32) -> io::Result<()> {
-        self.change(|clips| self.prune(clips, most))
+        self.change(|clips, removed| self.prune(clips, most, removed))
     }
 
     /// Joins recordings, oldest first, into a new one. The originals stay.
@@ -264,6 +286,10 @@ impl Library {
         let mut chosen: Vec<Clip> = self.list().map_err(|e| e.to_string())?.into_iter().filter(|c| ids.contains(c.id.as_str())).collect();
         if chosen.len() < 2 {
             return Err("choose at least two recordings to combine".into());
+        }
+        let approx = chosen.iter().map(|c| c.seconds).sum::<f64>() + (chosen.len() - 1) as f64 * (GAP as f64 / 8000.0);
+        if approx > 7201.0 {
+            return Err("together they would be over two hours long".into());
         }
         chosen.sort_by(|a, b| (a.time, &a.id).cmp(&(b.time, &b.id)));
         let mut samples = Vec::new();
@@ -289,7 +315,9 @@ impl Library {
             ..Clip::default()
         };
         let when = chrono::DateTime::<chrono::Local>::from(now).format("%Y%m%d-%H%M%S");
-        self.insert(clip, &format!("{when}-combined-{}", chosen.len()), &samples, most).map_err(|e| e.to_string())
+        self.insert(clip, &format!("{when}-combined-{}", chosen.len()), &samples, most)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "the combined recording was older than the limit".into())
     }
 }
 

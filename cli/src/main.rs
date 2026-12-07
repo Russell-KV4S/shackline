@@ -40,7 +40,7 @@ usage: shackline --id <7 digit DMR ID> [options]
   --password-stdin   read the password from standard input instead of asking
   --setup-voice      fetch and build the voice codec, then stop (needed once)
 
-The password is asked for at start-up and is not saved anywhere. Calls are\nplayed and recorded. Nothing is transmitted without --talk, --calls or --call.\nCtrl+C stops.";
+The password is asked for at start-up and is not saved anywhere. Calls are\nplayed and recorded. Nothing is transmitted without --talk, --calls or --call,\nexcept automatic delivery receipts for private text messages that ask for one.\nCtrl+C stops.";
 
 struct Options {
     config: Config,
@@ -93,11 +93,13 @@ fn options() -> Result<Options, String> {
                 config.essid = Some(e as u8);
             }
             "--group" => {
-                let g = number(value()?)?;
+                let g = number(value()?)? as u32;
                 if g == 0 || g > 0xff_ffff {
                     return Err("a talkgroup number must be between 1 and 16777215".into());
                 }
-                config.groups.push(g as u32);
+                if !config.groups.contains(&g) {
+                    config.groups.push(g);
+                }
             }
             "--minutes" => minutes = Some(number(value()?)?.min(100_000)),
             "--server" => config.server = value()?,
@@ -207,12 +209,13 @@ fn setup_voice() -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    if std::env::args().any(|a| a == "--setup-voice") {
-        return setup_voice();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
     }
-    if !shackline_codec::ready() {
-        eprintln!("voice is not set up yet: run with --setup-voice first");
-        return ExitCode::FAILURE;
+    if args.as_slice() == ["--setup-voice"] {
+        return setup_voice();
     }
     let mut options = match options() {
         Ok(o) => o,
@@ -224,6 +227,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if !shackline_codec::ready() {
+        eprintln!("voice is not set up yet: run with --setup-voice first");
+        return ExitCode::FAILURE;
+    }
     options.config.password = match read_password(options.password_stdin) {
         Ok(p) if !p.is_empty() => p,
         _ => {
