@@ -268,6 +268,18 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     e.command("text", ref=3, to=THEM, text="x" * 200)
     check("refuses a message too long", e.wait(lambda _: any(t["kind"] == "failed" and t["ref"] == 3 for t in e.texts)) and quiet())
 
+    presence = []
+    e.command("query", ids=[THEM, 3333333, THEM])
+    asked = next_message()
+    check("asks the server about stations, each once", asked == b"\xf4\x01[2222222,3333333]\x00")
+    send(b"\xf4\x02" + json.dumps({str(THEM): {"call": "N0CALL", "active": True, "status": 1, "date": "2025-03-10T00:00:00.000000Z"},
+                                   "3333333": {"call": "M0ABC"}}).encode() + b"\x00")
+    check("says which of them are on", e.wait(lambda s: presence.extend(s.get("presence", [])) or len(presence) >= 2)
+          and sorted(presence, key=lambda p: p["id"]) == [{"id": THEM, "on": True, "call": "N0CALL"}, {"id": 3333333, "on": False, "call": "M0ABC"}])
+    check("does not log every answer", not any("service message" in line for line in e.log))
+    check("refuses to ask about too many or none", "error" in e.command("query", ids=list(range(1000000, 1000051)))
+          and "error" in e.command("query", ids=[]) and "error" in e.command("query", ids=[0]) and quiet())
+
     check("refuses a number out of range", "error" in e.command("call", id=0))
     check("refuses an unknown command", "error" in e.command("explode"))
     e.command("call", id=THEM)

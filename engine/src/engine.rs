@@ -16,6 +16,7 @@ use shackline_core::text::{Note, Texts};
 use shackline_core::transmit::Transmitter;
 use shackline_core::voice::Receiver;
 
+use crate::presence::{self, Profile};
 use crate::station::{Command, Sinks, Station, Status, Talk};
 use crate::{audio, cast, record, replay, say, set_log_sink, store};
 
@@ -67,6 +68,8 @@ pub struct Snapshot {
     pub log: Vec<String>,
     /// News of text messages since then.
     pub texts: Vec<Note>,
+    /// What the server said since then about stations asked about.
+    pub profiles: Vec<Profile>,
 }
 
 #[derive(Default)]
@@ -76,6 +79,7 @@ struct Shared {
     status: Status,
     log: VecDeque<String>,
     texts: Vec<Note>,
+    profiles: Vec<Profile>,
 }
 
 fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -135,7 +139,7 @@ impl Engine {
 
     pub fn poll(&self) -> Snapshot {
         let mut s = lock(&self.shared);
-        Snapshot { link: s.link, error: s.error.clone(), status: s.status, log: s.log.drain(..).collect(), texts: std::mem::take(&mut s.texts) }
+        Snapshot { link: s.link, error: s.error.clone(), status: s.status, log: s.log.drain(..).collect(), texts: std::mem::take(&mut s.texts), profiles: std::mem::take(&mut s.profiles) }
     }
 
     /// Ends transmissions and calls, deregisters and closes. If the server cannot be
@@ -231,6 +235,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         texts: Texts::new(config.issi),
         scan: options.scan,
         notes: Vec::new(),
+        profiles: Vec::new(),
     };
     station.tune(Instant::now());
     say(format!("connecting to {} as {}", config.server, config.login_name()));
@@ -266,6 +271,9 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         let mut s = lock(shared);
         s.status = status;
         s.texts.append(&mut station.notes);
+        s.profiles.append(&mut station.profiles);
+        let extra = s.profiles.len().saturating_sub(presence::MOST * 4);
+        s.profiles.drain(..extra);
         if s.texts.len() > LOG {
             let extra = s.texts.len() - LOG;
             s.texts.drain(..extra);

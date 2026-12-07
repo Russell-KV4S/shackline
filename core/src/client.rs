@@ -310,6 +310,8 @@ impl Session {
                 log(format!("frame type {kind}, {bits} bits, call {}: {}", short_id(&call), hex(&data)));
             }
             Message::Error { kind, data } => log(format!("SERVER ERROR type {kind}: {}", hex(&data))),
+            // Answers to our own questions about stations: they come often, and the interface shows them.
+            Message::Service { kind: proto::SERVICE_PROFILES, .. } => {}
             Message::Service { kind, json } => log(format!("service message type {kind}: {json}")),
             Message::Unknown(raw) => log(format!("unrecognised message: {}", hex(&raw))),
         }

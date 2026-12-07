@@ -153,6 +153,9 @@ class FakeBackend implements Backend {
   final sent = <Json>[];
   List<Json> notes = [];
 
+  /// The server's answers about stations, given with the next poll.
+  List<Json> presence = [];
+
   @override
   Json command(Json request) {
     sent.add(request);
@@ -164,8 +167,11 @@ class FakeBackend implements Backend {
   Json poll() {
     final news = notes;
     notes = [];
+    final answers = presence;
+    presence = [];
     return {
         'texts': news,
+        'presence': answers,
         'running': running,
         'link': running ? 'online' : 'stopped',
         'error': failure,
@@ -858,7 +864,7 @@ void main() {
     expect(backend.commands, isEmpty);
     await tester.tap(find.text('Send message'));
     await tester.pump(tick);
-    expect(backend.sent.single, {'cmd': 'text', 'ref': 1, 'to': 2222222, 'group': false, 'text': 'Good signal'});
+    expect(backend.sent.where((r) => r['cmd'] != 'query').single, {'cmd': 'text', 'ref': 1, 'to': 2222222, 'group': false, 'text': 'Good signal'});
     expect(find.text('Sending'), findsOneWidget);
     backend.notes = [
       {'kind': 'sent', 'ref': 1}
@@ -887,7 +893,42 @@ void main() {
     await tester.tap(find.text('Reply'));
     await tester.pump();
     expect(tester.widget<TextField>(find.byKey(const Key('text-to'))).controller!.text, '91');
+    expect(backend.commands.where((c) => c != 'query'), isEmpty);
+    session.shutDown();
+  });
+
+  testWidgets('offers recent stations to write to, marked on or not', (tester) async {
+    final (backend, session) = await connected(tester);
+    backend.notes = [
+      {'kind': 'received', 'from': 3333333, 'to': 1234567, 'group': false, 'text': 'Hello'},
+      {'kind': 'received', 'from': 4444444, 'to': 91, 'group': true, 'text': 'CQ'},
+    ];
+    await tester.pump(tick);
+    // Nothing is asked while the panel is closed.
     expect(backend.commands, isEmpty);
+    await tester.tap(find.byTooltip('Show messages'));
+    await tester.pump(tick);
+    expect((backend.sent.where((r) => r['cmd'] == 'query').single['ids'] as List).toSet(), {4444444, 3333333});
+    expect(find.byKey(const Key('recent-4444444')), findsOneWidget);
+    expect(find.byKey(const Key('recent-3333333')), findsOneWidget);
+    expect(find.byTooltip('On now'), findsNothing);
+    backend.presence = [
+      {'id': 3333333, 'on': true, 'call': 'M0ABC'},
+      {'id': 4444444, 'on': false, 'call': null},
+    ];
+    await tester.pump(tick);
+    expect(find.byTooltip('On now'), findsOneWidget);
+    expect(find.byTooltip('Not on now'), findsOneWidget);
+    // The server's callsign stands in where there is no list.
+    expect(find.descendant(of: find.byKey(const Key('recent-3333333')), matching: find.text('M0ABC')), findsOneWidget);
+    // Asked about again only after a minute.
+    await tester.pump(tick);
+    await tester.pump(tick);
+    expect(backend.commands.where((c) => c == 'query').length, 1);
+    await tester.tap(find.byKey(const Key('recent-3333333')));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byKey(const Key('text-to'))).controller!.text, '3333333');
+    expect(find.byKey(const Key('recent-stations')), findsNothing);
     session.shutDown();
   });
 
@@ -960,7 +1001,10 @@ void main() {
     await tester.pump(tick);
     await tester.tap(find.text('Call'));
     await tester.pump(tick);
-    expect(backend.sent, isEmpty);
+    // Only asked whether the two are on.
+    expect(backend.sent.single['cmd'], 'query');
+    expect((backend.sent.single['ids'] as List).toSet(), {3333333, 3333334});
+    backend.sent.clear();
     await tester.tap(find.text('G0XYZ  3333334'));
     await tester.pump(tick);
     await tester.tap(find.text('Call'));

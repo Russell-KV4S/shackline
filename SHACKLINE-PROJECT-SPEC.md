@@ -31,6 +31,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Turning scanning of talkgroups off (section 6) | yes, from release 0.1.4 (5 December) | yes: against the stand-in server and screen tests | **no** |
 | Backup and restore of settings, by hand or automatic, in a chosen folder (section 7e) | yes, from release 0.1.7 (5 December) | yes: engine, screen and stand-in server tests; the system's folder and file windows were opened and answered by a script; **the section has not been looked at in the real window** | not applicable |
 | Volume sliders for received audio and the microphone, and microphone options: cut low rumble, noise gate, automatic gain control (section 6) | yes, from release 0.1.8 (5 December) | yes: unit tests on generated tones, engine and screen tests; **not heard with a real voice** | **no** |
+| Recent stations to pick in the message panel's To field, each marked on or not on now by asking the server (section 7a) | yes, from release 0.1.9 (7 December) | yes: unit, engine and screen tests against stand-ins | **no: whether TetraX answers the question is not known** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
 | Individual calls, half duplex | yes | yes, against the stand-in server | yes on 4 December: a call to parrot 9990; incoming calls from another station, with its speech received. the user reports our speech was heard there |
@@ -92,7 +93,8 @@ Two octets (class, type), then little-endian fields. Offsets are from the start 
 | Short transfer `f1 0b` | source 18, destination 22 | Remembered for the text that follows |
 | Voice `f2 00` | call id, bit length 18, data from 20 | Decoded; sent as 288 bits |
 | Text `f2 01` | as above | Shown; report `f2 02` with status 0 sent back. See section 7a |
-| Error `f3`, service `f4` | data from 2; service is NUL-ended JSON | Shown |
+| Error `f3`, service `f4` | data from 2; service is NUL-ended JSON | Shown, except subscriber profiles `f4 02`, which go to the interface |
+| Query subscribers `f4 01` | a JSON array of ISSIs, then NUL | Sent when the interface asks about stations (section 7a) |
 | Anything else | | Shown as raw octets |
 
 Sources: the [Brew specification](https://wiki.tetrapack.online/tetra/specifications/brew/) and [brew-server](https://github.com/ysamouhos/brew-server). Control characters in text from the network are replaced before display.
@@ -169,6 +171,13 @@ What we send to take and give up the turn follows brew-server's parrot; TetraX a
 - A report from the other station is `82 10 <status> <reference>`: status below `20` is shown as delivered. A `f2 02` with status 0 under our call id is also taken as delivered.
 - A text sent to our own ID that asks for a report gets one back automatically. Our own talkgroup texts sent back to us are ignored.
 - Sources: the Brew specification, `brew-server` and TetraTerminal's code, read on 4 December 2026. The owner reports texts to a person tested on TetraX that day; texts to a talkgroup have not been tried, and no octets were captured.
+
+Who is on (7 December 2026):
+- Brew gives a terminal no way to ask who is on, and the server need not tell a terminal of others' registrations. It can only ask about given stations: "query subscribers" `f4 01` with a JSON array of ISSIs (`[2345678,3456789]`, then NUL). The specification's answer, "subscriber profiles" `f4 02`, is an object keyed by ISSI as a string, each with `call`, `text`, `active` (false when blocked) and, "when registered", `status` (shown as 1) and `date`. It gives no limits and no other values of `status`.
+- Shackline counts a station as on when `status` is present and not 0 and `active` is not false. A callsign the server gives is cleaned and shown where the RadioID list has none. At most 50 stations are asked about at once.
+- With the Station kind chosen and the To field empty, the message panel offers up to 8 recent stations (texted, heard, or called; not talkgroups, not our own ID), newest first, with a filled dot for on, an empty one for not on, and none where it is not known or the answer is over 3 minutes old. Tapping one puts its ID in the field. Where a typed callsign has several IDs, those offered are marked too.
+- While the panel is open and connected, the app asks about the offered stations, each no more than once a minute. Nothing goes on air: it is a question to the server, like the ping.
+- Tested only against stand-ins: whether TetraX answers, what it puts in `status`, and how it treats stations never seen are not known.
 
 ## 7b. Callsign list (RadioID)
 
@@ -258,7 +267,7 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 123 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 132 checks of the app's C interface against the stand-in server |
 | `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
 | `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
@@ -298,8 +307,8 @@ The voice test needs the reference programs and encoded speech made by `codec-te
 
 The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice`, `tx_update`, `tx_cast`, `tx_backup` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
 
-- Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`), and `mute` (`on`), which works connected or not.
-- `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`).
+- Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`), `query` (`ids`: 1 to 50 stations, asks the server whether they are on), and `mute` (`on`), which works connected or not.
+- `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`); and `presence`: the server's answers since the last poll, each `id`, `on`, `call` (or null).
 - `tx_update`: `{"cmd": "status" | "check" | "auto" (on) | "download" | "restart"}` gives `version`, `busy` (`checking`, `downloading`), `problem`, `newer` (`version`, `page`), `checked`, `ready`, `installable`, `auto`. After `restart` succeeds the interface must end the program.
 - `tx_cast`: `{"cmd": "status" | "search" | "start" (address, port, name) | "stop" | "here" (on)}` gives `searching`, `devices` (`name`, `model`, `address`, `port`), `state` (`off`, `connecting`, `casting`), `device`, `here`, `problem`.
 - `tx_backup`: `{"cmd": "status" | "auto" (on) | "folder" (path; empty for the usual one) | "browse" (what: `folder` or `file`) | "now" | "look" (path) | "restore" (path)}` gives `folder`, `usual`, `auto`, `choosing`, `chosen` (`what`, `path`; told once), `problem`, `backups`; `now` adds `written`, `look` adds `found` (with `forgets`, `deletes`, `keeps`), `restore` adds `before` and closes any connection. `tx_load` gives `auto_backup` and `backup_folder`.

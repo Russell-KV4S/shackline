@@ -21,6 +21,7 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Individual calls, half and full duplex | Used on TetraX |
 | Text messages to a station | Used on TetraX |
 | Text messages to a talkgroup | Built; **not yet tried on TetraX** |
+| Recent stations to pick in the message To field, marked on or not on now (asks the server) | Built; **not yet tried on TetraX** |
 | Callsigns and names for DMR IDs (RadioID.net list) | In use |
 | Optional ESSID (two-digit suffix) at login | Reported working by another user |
 | Updates from GitHub releases | Built; tried on one computer |

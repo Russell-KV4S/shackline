@@ -33,6 +33,10 @@ pub const SUB_DEREGISTER: u8 = 0;
 pub const SUB_REGISTER: u8 = 1;
 pub const SUB_AFFILIATE: u8 = 8;
 
+/// Service messages: asking about stations, and the answer.
+pub const SERVICE_QUERY: u8 = 1;
+pub const SERVICE_PROFILES: u8 = 2;
+
 pub const FRAME_TRAFFIC: u8 = 0;
 pub const FRAME_SDS: u8 = 1;
 pub const FRAME_SDS_REPORT: u8 = 2;
@@ -118,6 +122,16 @@ pub fn subscriber(kind: u8, issi: u32, unix_time: u64, groups: &[u32]) -> Vec<u8
     for g in groups {
         m.extend(g.to_le_bytes());
     }
+    m
+}
+
+/// Asks the server about stations: a JSON array of ISSIs, ended by a NUL. The
+/// answer, if any, is a `SERVICE_PROFILES` message.
+pub fn query_subscribers(issis: &[u32]) -> Vec<u8> {
+    let list: Vec<String> = issis.iter().map(u32::to_string).collect();
+    let mut m = vec![CLASS_SERVICE, SERVICE_QUERY];
+    m.extend(format!("[{}]", list.join(",")).bytes());
+    m.push(0);
     m
 }
 
@@ -261,6 +275,13 @@ mod tests {
         assert_eq!(m.len(), 26);
         assert_eq!(&m[..6], &[0xf0, 8, 0xce, 0xca, 0x23, 0x00]);
         assert_eq!(parse(&m), Message::Subscriber { kind: 8, issi: 2_345_678, groups: vec![91, 9990] });
+    }
+
+    #[test]
+    fn subscriber_query_layout() {
+        let m = query_subscribers(&[2_345_678, 91]);
+        assert_eq!(m, b"\xf4\x01[2345678,91]\x00");
+        assert_eq!(parse(&m), Message::Service { kind: 1, json: "[2345678,91]".into() });
     }
 
     #[test]

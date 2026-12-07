@@ -11,6 +11,35 @@ import 'theme.dart';
 String? identity(Person? p, {bool place = false}) =>
     p == null ? null : [if (p.name.isNotEmpty) p.name, '${p.id}', if (place && p.place.isNotEmpty) p.place].join(' · ');
 
+/// Whether a station is on the network, as the server last said: a filled dot
+/// for on, an empty one for not, and nothing where it is not known.
+class PresenceMark extends StatelessWidget {
+  const PresenceMark(this.on, {super.key});
+
+  final bool? on;
+
+  @override
+  Widget build(BuildContext context) {
+    final on = this.on;
+    if (on == null) return const SizedBox(width: 10, height: 10);
+    return Tooltip(
+      message: on ? 'On now' : 'Not on now',
+      child: Semantics(
+        label: on ? 'On now' : 'Not on now',
+        child: Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: on ? context.colours.accent : null,
+            border: Border.all(color: on ? context.colours.accent : context.colours.soft, width: 1.5),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A box for a station, by number or by callsign. Underneath it says whose the
 /// number is, or offers the stations the callsign might mean.
 class StationField extends StatelessWidget {
@@ -63,6 +92,8 @@ class StationField extends StatelessWidget {
     if (chosen != null && found.length == 1) {
       return Text(identity(found.single)!, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft);
     }
+    // Ask, after this frame, whether those offered are on.
+    if (session.online) WidgetsBinding.instance.addPostFrameCallback((_) => session.ask(found.map((p) => p.id)));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -78,7 +109,10 @@ class StationField extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('${p.call}  ${p.id}', style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700)),
+                    Row(spacing: 6, children: [
+                      PresenceMark(session.isOn(p.id)),
+                      Flexible(child: Text('${p.call}  ${p.id}', maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
+                    ]),
                     if (p.name.isNotEmpty || p.place.isNotEmpty)
                       Text([p.name, p.place].where((s) => s.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: soft),
                   ],

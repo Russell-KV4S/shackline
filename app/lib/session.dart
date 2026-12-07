@@ -97,6 +97,17 @@ class Person {
   final String place;
 }
 
+/// What the server last said about a station: whether it is on the network.
+class Presence {
+  const Presence(this.on, this.call, this.at);
+
+  final bool on;
+
+  /// The callsign the server gave, if any.
+  final String? call;
+  final DateTime at;
+}
+
 /// Whether the voice codec is on this computer, and how setting it up is going.
 class Voice {
   const Voice({this.ready = false, this.busy, this.problem});
@@ -413,6 +424,13 @@ class Session extends ChangeNotifier {
   /// Polls to wait for a latched press to put us on the air.
   static const _patience = 10;
 
+  /// How often a station is asked about, how long an answer is believed, and how
+  /// many stations are offered in the message panel.
+  static const presenceEvery = Duration(seconds: 60);
+  static const _presenceKept = Duration(minutes: 3);
+  static const _askedMost = 50;
+  static const recentMost = 8;
+
   final Backend backend;
   final DateTime Function() clock;
 
@@ -492,6 +510,11 @@ class Session extends ChangeNotifier {
   int restores = 0;
   int _revision = 0;
   final Map<int, Person?> _people = {};
+
+  /// What the server said about stations, and when each was last asked about.
+  /// Kept while the program runs, for one DMR ID.
+  final Map<int, Presence> presence = {};
+  final Map<int, DateTime> _asked = {};
   Timer? _listTimer;
 
   // Recordings.
@@ -634,7 +657,49 @@ class Session extends ChangeNotifier {
   }
 
   /// A station's callsign, or failing that its number.
-  String label(int id) => who(id)?.call ?? '$id';
+  String label(int id) => who(id)?.call ?? presence[id]?.call ?? '$id';
+
+  /// Whether a station is on the network, as the server last said; null if not
+  /// known or no longer fresh.
+  bool? isOn(int id) {
+    final p = presence[id];
+    return p == null || clock().difference(p.at) > _presenceKept ? null : p.on;
+  }
+
+  /// Asks the server whether these stations are on, leaving out any asked about
+  /// in the last minute. It sends nothing on air; the answers come with a poll.
+  void ask(Iterable<int> ids) {
+    if (!online) return;
+    final now = clock();
+    final due = ids
+        .where((i) => i >= 1 && i <= 0xffffff && i != id)
+        .where((i) => _asked[i] == null || now.difference(_asked[i]!) >= presenceEvery)
+        .toSet()
+        .take(_askedMost)
+        .toList();
+    if (due.isEmpty) return;
+    for (final i in due) {
+      _asked[i] = now;
+    }
+    _send({'cmd': 'query', 'ids': due});
+  }
+
+  /// Stations worked or heard, newest first: who sent or was sent a message, who
+  /// was heard, who was called. Not talkgroups, and not this station.
+  List<int> get recentStations {
+    final seen = <(DateTime, int)>[
+      for (final m in texts)
+        if (!(m.mine && m.group)) (m.time, m.other),
+      for (final o in history)
+        if (!o.mine) (o.start, o.source) else if (o.private) (o.start, o.group),
+    ]..sort((a, b) => b.$1.compareTo(a.$1));
+    final out = <int>[];
+    for (final (_, i) in seen) {
+      if (i > 0 && i != id && !out.contains(i)) out.add(i);
+      if (out.length == recentMost) break;
+    }
+    return out;
+  }
 
   /// The user's own callsign: as typed, or else as listed for the ID.
   String get shownCallsign => callsign.isNotEmpty ? callsign : who(id)?.call ?? '';
@@ -691,6 +756,8 @@ class Session extends ChangeNotifier {
     if (id != this.id) {
       history.clear();
       texts.clear();
+      presence.clear();
+      _asked.clear();
       unread = 0;
       hasPassword = false;
       _password = password;
@@ -1138,6 +1205,10 @@ class Session extends ChangeNotifier {
     if (saved != null && saved != _recordingsRevision) refreshRecordings();
     final notes = [for (final n in s['texts'] as List? ?? const []) n as Json];
     _hear(notes);
+    final answers = [for (final p in s['presence'] as List? ?? const []) p as Json];
+    for (final p in answers) {
+      presence[p['id'] as int] = Presence(p['on'] == true, p['call'] as String?, clock());
+    }
     final h = s['heard'] as Json?;
     final next = CallState.from(s['call'] as Json?);
     final wasOnline = online;
@@ -1159,7 +1230,9 @@ class Session extends ChangeNotifier {
       _closed();
     }
     final after = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, call.phase, call.peer, call.theirs, open);
-    if (lines.isNotEmpty || notes.isNotEmpty || before != after || online != wasOnline) notifyListeners();
+    // While the message panel is open, keep what it offers up to date.
+    if (online && messagesOpen) ask(recentStations);
+    if (lines.isNotEmpty || notes.isNotEmpty || answers.isNotEmpty || before != after || online != wasOnline) notifyListeners();
   }
 
   /// A latch must not outlast its transmission, or a later press would only

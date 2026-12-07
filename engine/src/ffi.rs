@@ -13,7 +13,7 @@ use shackline_core::text::Note;
 use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
 use crate::library::{Clip, Library};
-use crate::{audio, backup, cast, directory, library, mic, pick, record, replay, store, update, voice};
+use crate::{audio, backup, cast, directory, library, mic, pick, presence, record, replay, store, update, voice};
 use shackline_codec::Step;
 
 const SERVER: &str = "https://tetra.freestar.network";
@@ -127,6 +127,8 @@ enum Request {
     Mute { on: bool },
     /// A text message to a station, or with `group` to a talkgroup.
     Text { r#ref: u32, to: u32, #[serde(default)] group: bool, text: String },
+    /// Ask the server whether these stations are on. The answers come with the poll.
+    Query { ids: Vec<u32> },
 }
 
 fn command(request: &str) -> Result<Value, String> {
@@ -152,6 +154,12 @@ fn command(request: &str) -> Result<Value, String> {
             return Ok(json!({ "ok": true }));
         }
         Request::Text { r#ref, to, group, text } => Command::Text { id: r#ref, to: number(to)?, group, text },
+        Request::Query { ids } => {
+            if ids.is_empty() || ids.len() > presence::MOST {
+                return Err(format!("ask about 1 to {} stations at a time", presence::MOST));
+            }
+            Command::Query(ids.into_iter().map(number).collect::<Result<_, _>>()?)
+        }
     };
     engine().as_ref().ok_or("not connected")?.command(command);
     Ok(json!({ "ok": true }))
@@ -684,6 +692,7 @@ fn describe(s: Snapshot) -> Value {
         "error": s.error,
         "log": s.log,
         "texts": s.texts.iter().map(note).collect::<Vec<_>>(),
+        "presence": s.profiles.iter().map(|p| json!({ "id": p.id, "on": p.on, "call": p.call })).collect::<Vec<_>>(),
         "recordings": library::revision(),
         "talk_group": status.talk_group,
         "transmitting": status.transmitting,

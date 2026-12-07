@@ -12,6 +12,7 @@ use shackline_core::voice::{Output, Receiver};
 
 use crate::audio::{Microphone, Player};
 use crate::library::About;
+use crate::presence::{self, Profile};
 use crate::record::Recorder;
 use crate::{cast, hint, keyboard, say};
 
@@ -100,6 +101,8 @@ pub enum Command {
     Limit(Duration),
     /// Whether to listen to every joined group, or only the one chosen to transmit on.
     Scan(bool),
+    /// Ask the server whether these stations are on. Nothing goes on air.
+    Query(Vec<u32>),
     Unknown,
 }
 
@@ -348,6 +351,8 @@ pub struct Station {
     pub scan: bool,
     /// News of text messages, for an interface to take.
     pub notes: Vec<text::Note>,
+    /// What the server said about stations we asked about, for an interface to take.
+    pub profiles: Vec<Profile>,
 }
 
 /// Most notes kept for a program that never takes them.
@@ -394,6 +399,11 @@ impl Station {
                 }
                 if let Some(n) = self.texts.message(message, uuid::Uuid::new_v4().into_bytes(), out) {
                     self.note(n);
+                }
+                if let proto::Message::Service { kind: proto::SERVICE_PROFILES, json } = message {
+                    self.profiles.extend(presence::profiles(json));
+                    let extra = self.profiles.len().saturating_sub(presence::MOST * 4);
+                    self.profiles.drain(..extra);
                 }
                 let mut notices = Vec::new();
                 if let Some(c) = &mut self.calls {
@@ -532,6 +542,15 @@ impl Station {
             Command::Scan(on) => {
                 self.scan = on;
                 self.tune(now);
+            }
+            Command::Query(mut ids) => {
+                ids.retain(|id| (1..=0xff_ffff).contains(id));
+                ids.sort_unstable();
+                ids.dedup();
+                ids.truncate(presence::MOST);
+                if !ids.is_empty() {
+                    out.push(proto::query_subscribers(&ids));
+                }
             }
             Command::Unknown => say(if self.calls.is_some() { CALL_HELP.into() } else { "press Enter alone to talk".into() }),
         }

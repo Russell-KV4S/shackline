@@ -173,6 +173,52 @@ class MessagePanel extends StatelessWidget {
     );
   }
 
+  /// Stations recently worked or heard, to pick from instead of typing, each
+  /// marked with whether the server says it is on now.
+  Widget _recent(BuildContext context) {
+    final ids = session.recentStations;
+    if (ids.isEmpty) return const SizedBox.shrink();
+    final soft = TextStyle(fontSize: 12, color: context.colours.soft);
+    return Column(
+      key: const Key('recent-stations'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Tooltip(
+          message: 'A filled dot means the server says the station is on now; an empty one, not on. No dot: not known. '
+              'While this panel is open Shackline asks the server about these once a minute. Nothing is sent on air.',
+          child: Text(session.online ? 'Recent stations' : 'Recent stations (connect to see who is on)', style: soft),
+        ),
+        for (final i in ids)
+          Material(
+            color: context.colours.page,
+            shape: Border(bottom: BorderSide(color: context.colours.rule)),
+            child: InkWell(
+              key: Key('recent-$i'),
+              onTap: () => compose.address(i, group: false),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    PresenceMark(session.isOn(i)),
+                    Flexible(child: Text(session.label(i), maxLines: 1, overflow: TextOverflow.ellipsis, style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
+                    Expanded(
+                      child: Text(
+                        [if (session.who(i)?.name case final n? when n.isNotEmpty) n, if (session.label(i) != '$i') '$i'].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: soft,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _writer(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.all(12),
@@ -191,8 +237,10 @@ class MessagePanel extends StatelessWidget {
               inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
               onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
             )
-          else
+          else ...[
             StationField(session, compose.to, fieldKey: const Key('text-to'), label: 'To ID or callsign'),
+            if (compose.to.text.trim().isEmpty) _recent(context),
+          ],
           TextField(
             key: const Key('text'),
             controller: compose.text,

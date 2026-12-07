@@ -10,6 +10,7 @@ mod ffi;
 pub mod library;
 pub mod mic;
 pub mod pick;
+pub mod presence;
 pub mod record;
 pub mod replay;
 pub mod station;

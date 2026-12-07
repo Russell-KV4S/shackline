@@ -293,6 +293,7 @@ fn main() -> ExitCode {
         keys,
         texts: Texts::new(options.config.issi),
         notes: Vec::new(),
+        profiles: Vec::new(),
     };
     let result = client::run(&options.config, &stop, &mut stats, &mut say, &mut |event, out| station.handle(event, out));
     if let Some(p) = &station.sinks.player {
