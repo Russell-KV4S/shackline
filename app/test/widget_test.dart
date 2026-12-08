@@ -603,7 +603,7 @@ void main() {
     expect(opened, isEmpty);
     await tester.tap(find.byKey(const Key('dashboard')));
     await tester.pump(tick);
-    expect(opened, ['https://tetra.freestar.network/#stations']);
+    expect(opened, ['https://tetra.freestar.network']);
     expect(find.textContaining('Could not open your browser'), findsNothing);
     broken = true;
     await tester.tap(find.byKey(const Key('dashboard')));

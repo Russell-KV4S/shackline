@@ -418,7 +418,7 @@ class Session extends ChangeNotifier {
   static const supportPage = 'https://buymeacoffee.com/RussellThomas';
 
   /// FreeSTAR's live dashboard of registered stations on TetraX.
-  static const dashboardPage = 'https://tetra.freestar.network/#stations';
+  static const dashboardPage = 'https://tetra.freestar.network';
 
   static const _every = Duration(milliseconds: 100);
   static const _listEvery = Duration(milliseconds: 500);
