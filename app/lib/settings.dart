@@ -3,7 +3,6 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'recordings.dart';
@@ -206,7 +205,7 @@ class _SettingsPageState extends State<SettingsPage> {
         style: mono.copyWith(fontSize: 16),
         decoration: boxed(context, 'Callsign', helper: 'Shown beside your ID; if empty, the one listed for it. Not sent to the network.'),
         textCapitalization: TextCapitalization.characters,
-        inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')), LengthLimitingTextInputFormatter(12)],
+        inputFormatters: callsignFormatters(),
         onChanged: session.setCallsign,
       ),
       if (session.open)

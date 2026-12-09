@@ -1,7 +1,6 @@
 /// How stations are named, and typing one in.
 library;
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
@@ -66,7 +65,7 @@ class StationField extends StatelessWidget {
           textCapitalization: TextCapitalization.characters,
           autocorrect: false,
           enableSuggestions: false,
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')), LengthLimitingTextInputFormatter(12)],
+          inputFormatters: callsignFormatters(),
           onSubmitted: (_) => onSubmitted?.call(),
           onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
         ),

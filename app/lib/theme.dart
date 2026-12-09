@@ -1,11 +1,30 @@
 /// The look of the app: a plain, dense operator console.
 library;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'themes.dart';
 
 export 'themes.dart';
+
+/// Capital letters as a callsign is typed, wherever the computer's keyboard is.
+class UpperCaseFormatter extends TextInputFormatter {
+  const UpperCaseFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue old, TextEditingValue next) {
+    final upper = next.text.toUpperCase();
+    return upper == next.text ? next : next.copyWith(text: upper);
+  }
+}
+
+/// What a callsign box accepts: letters, digits, / and -, in capitals, up to 12.
+List<TextInputFormatter> callsignFormatters() => [
+      FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')),
+      const UpperCaseFormatter(),
+      LengthLimitingTextInputFormatter(12),
+    ];
 
 /// Shackline's own colours, the same in every theme: its mark, and the lamps on
 /// the top bar.

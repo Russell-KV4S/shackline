@@ -149,7 +149,7 @@ class _LoginPageState extends State<LoginPage> {
                     style: mono.copyWith(fontSize: 16),
                     decoration: boxed(context, 'Callsign', helper: 'Optional; found from your ID if the list has it'),
                     textCapitalization: TextCapitalization.characters,
-                    inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9/-]')), LengthLimitingTextInputFormatter(12)],
+                    inputFormatters: callsignFormatters(),
                   ),
                   TextFormField(
                     key: const Key('password'),

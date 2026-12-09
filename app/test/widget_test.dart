@@ -855,6 +855,27 @@ void main() {
     session.shutDown();
   });
 
+  testWidgets('callsigns become capitals as they are typed', (tester) async {
+    String shown(String key) => tester.widget<TextField>(find.byKey(Key(key))).controller!.text;
+    final session = Session(FakeBackend());
+    await tester.pumpWidget(ShacklineApp(session: session));
+    await tester.enterText(find.byKey(const Key('callsign')), 'n0call/p');
+    expect(tester.widget<TextFormField>(find.byKey(const Key('callsign'))).controller!.text, 'N0CALL/P');
+    session.shutDown();
+    final (_, connectedSession) = await connected(tester);
+    await tester.enterText(find.byKey(const Key('number')), 'kn4vup');
+    expect(shown('number'), 'KN4VUP');
+    await tester.tap(find.byTooltip('Show messages'));
+    await tester.pump(tick);
+    await tester.enterText(find.byKey(const Key('text-to')), 'kn4vup');
+    expect(shown('text-to'), 'KN4VUP');
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('settings-callsign')), 'm0abc');
+    expect(shown('settings-callsign'), 'M0ABC');
+    connectedSession.shutDown();
+  });
+
   testWidgets('the menu and the messages can be hidden and shown', (tester) async {
     final (backend, session) = await connected(tester);
     expect(find.text('Talkgroups'), findsOneWidget);
