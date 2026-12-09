@@ -124,7 +124,7 @@ class _RadioPageState extends State<RadioPage> {
 
   Future<void> _addGroup() async {
     session.release();
-    final text = await showDialog<String>(context: context, builder: (_) => const _AddGroup());
+    final text = await showDialog<String>(context: context, builder: (_) => _AddGroup(session));
     if (!mounted || !_changeable) return;
     final added = parseGroups(text ?? '');
     if (added == null || added.isEmpty) return;
@@ -407,6 +407,7 @@ class _RadioPageState extends State<RadioPage> {
 
   Widget _groupRow(int g) {
     final chosen = g == session.talkGroup;
+    final name = session.groupName(g) ?? (g == 9990 ? 'Parrot' : null);
     final colour = chosen ? context.colours.page : context.colours.text;
     return Material(
       color: chosen ? context.colours.accent : Colors.transparent,
@@ -424,11 +425,17 @@ class _RadioPageState extends State<RadioPage> {
               children: [
                 const SizedBox(width: 16),
                 Text('$g', style: mono.copyWith(fontSize: 16, color: colour, fontWeight: chosen ? FontWeight.w700 : FontWeight.w400)),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    chosen ? 'Transmit' : (g == 9990 ? 'Parrot' : ''),
-                    textAlign: TextAlign.right,
-                    style: TextStyle(color: chosen ? context.colours.page : context.colours.soft, fontSize: 13, fontWeight: chosen ? FontWeight.w600 : FontWeight.w400),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (name != null)
+                        Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: chosen ? context.colours.page : context.colours.soft, fontSize: 13, height: 1.2)),
+                      if (chosen)
+                        Text('Transmit', style: TextStyle(color: context.colours.page, fontSize: 12, height: 1.2, fontWeight: FontWeight.w600)),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -974,7 +981,9 @@ class _Log extends StatelessWidget {
 }
 
 class _AddGroup extends StatefulWidget {
-  const _AddGroup();
+  const _AddGroup(this.session);
+
+  final Session session;
 
   @override
   State<_AddGroup> createState() => _AddGroupState();
@@ -991,28 +1000,34 @@ class _AddGroupState extends State<_AddGroup> {
   }
 
   void _done() {
-    final parsed = parseGroups(_text.text);
-    if (parsed == null || parsed.isEmpty) {
-      setState(() => _problem = 'Enter a talkgroup number between 1 and 16777215');
+    final id = widget.session.resolveGroup(_text.text);
+    if (id == null) {
+      final named = _text.text.trim().isNotEmpty && !RegExp(r'^[0-9]+$').hasMatch(_text.text.trim());
+      setState(() => _problem = named ? 'Choose one of the talkgroups listed, or type its number' : 'Enter a talkgroup number between 1 and 16777215');
       return;
     }
-    Navigator.pop(context, _text.text);
+    Navigator.pop(context, '$id');
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Join a talkgroup'),
-      content: TextField(
-        controller: _text,
-        autofocus: true,
-        decoration: boxed(context, 'Talkgroup number', helper: 'The connection restarts to join it').copyWith(errorText: _problem),
-        keyboardType: TextInputType.number,
-        inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
-        onChanged: (_) {
-          if (_problem != null) setState(() => _problem = null);
-        },
-        onSubmitted: (_) => _done(),
+      content: SizedBox(
+        width: 380,
+        child: GroupField(
+          widget.session,
+          _text,
+          fieldKey: const Key('join-group'),
+          label: 'Talkgroup number or name',
+          helper: 'The connection restarts to join it',
+          error: _problem,
+          autofocus: true,
+          onChanged: () {
+            if (_problem != null) setState(() => _problem = null);
+          },
+          onSubmitted: _done,
+        ),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),

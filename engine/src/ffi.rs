@@ -13,7 +13,7 @@ use shackline_core::text::Note;
 use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
 use crate::library::{Clip, Library};
-use crate::{audio, backup, cast, directory, library, mic, pick, presence, record, replay, store, update, voice};
+use crate::{audio, backup, cast, directory, library, mic, pick, presence, record, replay, store, talkgroups, update, voice};
 use shackline_codec::Step;
 
 const SERVER: &str = "https://tetra.freestar.network";
@@ -287,6 +287,8 @@ fn prefer(request: &str) -> Result<Value, String> {
 
 /// Most stations named in one reply to a search.
 const MATCHES: usize = 6;
+/// Most talkgroups named in one reply to a search: the whole list, as it stands.
+const GROUP_MATCHES: usize = 300;
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "lowercase")]
@@ -303,6 +305,12 @@ enum About {
     Lookup { ids: Vec<u32> },
     /// Stations by the start of a callsign.
     Find { text: String },
+    /// Names of these talkgroups.
+    Names { ids: Vec<u32> },
+    /// Talkgroups by number, or by part of the name; nothing typed gives them all.
+    FindGroup { text: String },
+    /// Fetch the talkgroup list now.
+    UpdateGroups,
 }
 
 fn station(id: u32, entry: &shackline_core::directory::Entry) -> Value {
@@ -334,9 +342,29 @@ fn about(request: &str) -> Result<Value, String> {
             let list = directory::list();
             return Ok(json!({ "stations": list.find(&text, MATCHES).into_iter().map(|(id, e)| station(id, e)).collect::<Vec<_>>() }));
         }
+        About::Names { ids } => {
+            let list = talkgroups::list();
+            return Ok(json!({ "groups": ids.iter().filter_map(|&id| list.get(id).map(|n| json!({ "id": id, "name": n }))).collect::<Vec<_>>() }));
+        }
+        About::FindGroup { text } => {
+            let list = talkgroups::list();
+            return Ok(json!({ "groups": list.find(&text, GROUP_MATCHES).into_iter().map(|(id, n)| json!({ "id": id, "name": n })).collect::<Vec<_>>() }));
+        }
+        About::UpdateGroups => talkgroups::update(),
     }
     let s = directory::status();
+    let g = talkgroups::status();
     Ok(json!({
+        "groups": {
+            "count": g.count,
+            "updated": g.updated,
+            "busy": g.busy.map(|w| match w {
+                talkgroups::Work::Loading => "loading",
+                talkgroups::Work::Downloading => "downloading",
+            }),
+            "problem": g.problem,
+            "revision": g.revision,
+        },
         "count": s.count,
         "updated": s.updated,
         "busy": s.busy.map(|w| match w {

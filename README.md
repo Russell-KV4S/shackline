@@ -23,6 +23,7 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Text messages to a talkgroup | Built; **not yet tried on TetraX** |
 | Recent stations to pick in the message To field, marked on or not on now (asks the server) | Built; **not yet tried on TetraX** |
 | Callsigns and names for DMR IDs (RadioID.net list) | In use |
+| Talkgroup list from FreeSTAR: find a talkgroup by name when joining; names in the menu | Yes, from release 0.1.13 (not yet tried on TetraX) |
 | TetraX dashboard link in the menu (opens tetra.freestar.network in your browser) | Built |
 | Optional ESSID (two-digit suffix) at login | Reported working by another user |
 | Updates from GitHub releases | Built; tried on one computer |

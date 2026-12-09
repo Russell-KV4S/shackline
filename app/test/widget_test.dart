@@ -33,6 +33,9 @@ class FakeBackend implements Backend {
     return {'ok': true, 'warning': null};
   }
 
+  /// The talkgroup list: made-up talkgroups.
+  List<Json> groupsListed = [];
+
   /// The callsign list: made-up stations, and what was asked of it.
   List<Json> listed = [];
   final asked = <Json>[];
@@ -49,8 +52,23 @@ class FakeBackend implements Backend {
       final text = (request['text'] as String).toUpperCase();
       return {'stations': listed.where((s) => (s['call'] as String).startsWith(text)).toList()};
     }
+    if (request['cmd'] == 'names') {
+      final ids = request['ids'] as List;
+      return {'groups': groupsListed.where((g) => ids.contains(g['id'])).toList()};
+    }
+    if (request['cmd'] == 'findgroup') {
+      final text = (request['text'] as String).toLowerCase();
+      bool fits(Json g) => text.isEmpty || (RegExp(r'^[0-9]+$').hasMatch(text) ? '${g['id']}'.startsWith(text) : (g['name'] as String).toLowerCase().contains(text));
+      return {'groups': groupsListed.where(fits).toList()};
+    }
     if (request['cmd'] == 'auto') listing = {...listing, 'auto': request['on']};
-    return {...listing, 'count': listed.length, 'revision': 1, 'updated': null};
+    return {
+      ...listing,
+      'count': listed.length,
+      'revision': 1,
+      'updated': null,
+      'groups': {'count': groupsListed.length, 'revision': 1, 'updated': null, 'busy': null, 'problem': null},
+    };
   }
 
   /// The voice codec: there unless a test says otherwise.
@@ -208,9 +226,10 @@ class FakeBackend implements Backend {
 
 const tick = Duration(milliseconds: 150);
 
-Future<(FakeBackend, Session)> connected(WidgetTester tester, {List<Json> listed = const [], List<Json> clips = const [], Future<void> Function(String)? browse}) async {
+Future<(FakeBackend, Session)> connected(WidgetTester tester, {List<Json> listed = const [], List<Json> groups = const [], List<Json> clips = const [], Future<void> Function(String)? browse}) async {
   final backend = FakeBackend()
     ..listed = listed
+    ..groupsListed = groups
     ..clips = clips;
   final session = browse == null ? Session(backend) : Session(backend, browse: browse);
   await tester.pumpWidget(ShacklineApp(session: session));
@@ -874,6 +893,79 @@ void main() {
     await tester.enterText(find.byKey(const Key('settings-callsign')), 'm0abc');
     expect(shown('settings-callsign'), 'M0ABC');
     connectedSession.shutDown();
+  });
+
+  const worldwide = {'id': 91, 'name': 'Worldwide'};
+  const tac = {'id': 310, 'name': 'TAC 310'};
+  const chat = {'id': 3100, 'name': 'Worldwide Chat'};
+  const parrot = {'id': 9990, 'name': 'Parrot'};
+
+  testWidgets('joins a talkgroup chosen from the list', (tester) async {
+    final (_, session) = await connected(tester, groups: [worldwide, tac, chat, parrot]);
+    expect(find.text('Parrot'), findsOneWidget, reason: 'the menu names the talkgroups joined');
+    await tester.tap(find.text('Add talkgroup'));
+    await tester.pumpAndSettle();
+    expect(find.text('Join a talkgroup'), findsOneWidget);
+    expect(find.text('Worldwide Chat'), findsOneWidget, reason: 'all of them are listed while nothing is typed');
+    await tester.enterText(find.byKey(const Key('join-group')), 'tac');
+    await tester.pump();
+    expect(find.text('Worldwide Chat'), findsNothing);
+    await tester.tap(find.text('TAC 310'));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byKey(const Key('join-group'))).controller!.text, '310');
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(session.groups, contains(310));
+    expect(find.text('TAC 310'), findsOneWidget, reason: 'and now the menu names it');
+    session.shutDown();
+  });
+
+  testWidgets('a name that fits one talkgroup is enough, one that fits several is not', (tester) async {
+    final (_, session) = await connected(tester, groups: [worldwide, tac, chat, parrot]);
+    await tester.tap(find.text('Add talkgroup'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('join-group')), 'world');
+    await tester.tap(find.text('Join'));
+    await tester.pump();
+    expect(find.text('Choose one of the talkgroups listed, or type its number'), findsOneWidget);
+    expect(session.groups, isNot(contains(91 + 1)));
+    await tester.enterText(find.byKey(const Key('join-group')), 'tac');
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(session.groups, contains(310));
+    session.shutDown();
+  });
+
+  testWidgets('a number can still be typed, with no list', (tester) async {
+    final (_, session) = await connected(tester);
+    await tester.tap(find.text('Add talkgroup'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('talkgroup list is not loaded'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('join-group')), '4242');
+    await tester.tap(find.text('Join'));
+    await tester.pumpAndSettle();
+    expect(session.groups, contains(4242));
+    session.shutDown();
+  });
+
+  testWidgets('messages to a talkgroup can name it too', (tester) async {
+    final (_, session) = await connected(tester, groups: [worldwide, tac, chat, parrot]);
+    await tester.tap(find.byTooltip('Show messages'));
+    await tester.pump(tick);
+    await tester.tap(find.text('Talkgroup'));
+    await tester.pump(tick);
+    await tester.enterText(find.byKey(const Key('text')), 'hello');
+    bool ready() => tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Send message')).onPressed != null;
+    await tester.enterText(find.byKey(const Key('text-to')), 'nonsense');
+    await tester.pump();
+    expect(ready(), isFalse);
+    await tester.enterText(find.byKey(const Key('text-to')), 'tac');
+    await tester.pump();
+    expect(ready(), isTrue, reason: 'one talkgroup fits');
+    await tester.enterText(find.byKey(const Key('text-to')), 'world');
+    await tester.pump();
+    expect(ready(), isFalse, reason: 'two fit');
+    session.shutDown();
   });
 
   testWidgets('the menu and the messages can be hidden and shown', (tester) async {

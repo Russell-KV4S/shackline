@@ -48,8 +48,7 @@ class MessagePanel extends StatelessWidget {
 
   int? get _number {
     if (compose.group) {
-      final n = int.tryParse(compose.to.text);
-      return n != null && n >= 1 && n <= 0xffffff ? n : null;
+      return session.resolveGroup(compose.to.text);
     }
     final n = session.resolve(compose.to.text);
     return n != session.id ? n : null;
@@ -238,15 +237,7 @@ class MessagePanel extends StatelessWidget {
         children: [
           Row(spacing: 6, children: [_kind(context, 'Station', false), _kind(context, 'Talkgroup', true)]),
           if (compose.group)
-            TextField(
-              key: const Key('text-to'),
-              controller: compose.to,
-              style: mono.copyWith(fontSize: 15),
-              decoration: boxed(context, 'To talkgroup'),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(8)],
-              onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-            )
+            GroupField(session, compose.to, fieldKey: const Key('text-to'), label: 'To talkgroup number or name')
           else ...[
             StationField(session, compose.to, fieldKey: const Key('text-to'), label: 'To ID or callsign'),
             if (compose.to.text.trim().isEmpty) _recent(context),

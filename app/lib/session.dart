@@ -97,6 +97,16 @@ class Person {
   final String place;
 }
 
+/// A talkgroup in FreeSTAR's list.
+class Group {
+  const Group(this.id, this.name);
+
+  factory Group.from(Json j) => Group(j['id'] as int, j['name'] as String? ?? '');
+
+  final int id;
+  final String name;
+}
+
 /// What the server last said about a station: whether it is on the network.
 class Presence {
   const Presence(this.on, this.call, this.at);
@@ -502,6 +512,9 @@ class Session extends ChangeNotifier {
   // The callsign list.
   Listing listing = const Listing();
 
+  /// The list of talkgroup names, kept like the callsign list.
+  Listing groupListing = const Listing();
+
   Voice voice = const Voice();
   Timer? _voiceTimer;
 
@@ -522,6 +535,8 @@ class Session extends ChangeNotifier {
   int restores = 0;
   int _revision = 0;
   final Map<int, Person?> _people = {};
+  int _groupRevision = 0;
+  final Map<int, String?> _groupNames = {};
 
   /// What the server said about stations, and when each was last asked about.
   /// Kept while the program runs, for one DMR ID.
@@ -734,6 +749,41 @@ class Session extends ChangeNotifier {
     return exact.length == 1 ? exact.single.id : null;
   }
 
+  /// What a talkgroup is called, if the list says.
+  String? groupName(int group) {
+    if (groupListing.count == 0 || group <= 0 || group > 0xffffff) return null;
+    if (_groupNames.containsKey(group)) return _groupNames[group];
+    final found = _groups({'cmd': 'names', 'ids': [group]});
+    if (_groupNames.length >= 2000) _groupNames.clear();
+    return _groupNames[group] = found.firstOrNull?.name;
+  }
+
+  /// Talkgroups for what was typed: a number, or part of a name. Nothing typed
+  /// gives the whole list.
+  List<Group> findGroups(String text) => groupListing.count == 0 ? const [] : _groups({'cmd': 'findgroup', 'text': text.trim()});
+
+  /// The talkgroup meant by what was typed: a number, or a name that fits just
+  /// one talkgroup (or is exactly one's name).
+  int? resolveGroup(String text) {
+    final value = text.trim();
+    if (RegExp(r'^[0-9]+$').hasMatch(value)) {
+      final n = int.tryParse(value);
+      return n != null && n >= 1 && n <= 0xffffff ? n : null;
+    }
+    if (value.isEmpty) return null;
+    final found = findGroups(value);
+    final exact = found.where((g) => g.name.toLowerCase() == value.toLowerCase()).toList();
+    if (exact.length == 1) return exact.single.id;
+    return found.length == 1 ? found.single.id : null;
+  }
+
+  void updateGroups() => _askList({'cmd': 'updategroups'});
+
+  List<Group> _groups(Json request) {
+    final reply = _guard(() => backend.directory(request));
+    return [for (final g in reply?['groups'] as List? ?? const []) Group.from(g as Json)];
+  }
+
   void updateList() => _askList({'cmd': 'update'});
   void importList(String path) => _askList({'cmd': 'import', 'path': path});
   void setListAuto(bool on) => _askList({'cmd': 'auto', 'on': on});
@@ -753,10 +803,20 @@ class Session extends ChangeNotifier {
         _revision = revision;
         _people.clear();
       }
+      final groups = reply['groups'];
+      if (groups is Map<String, dynamic>) {
+        groupListing = Listing.from(groups);
+        final groupRevision = groups['revision'] as int? ?? 0;
+        if (groupRevision != _groupRevision) {
+          _groupRevision = groupRevision;
+          _groupNames.clear();
+        }
+      }
     } else {
       listing = Listing(count: listing.count, updated: listing.updated, busy: null, problem: error, auto: listing.auto);
+      groupListing = Listing(count: groupListing.count, updated: groupListing.updated, busy: null, problem: error);
     }
-    if (reply != null && listing.busy != null) {
+    if (reply != null && (listing.busy != null || groupListing.busy != null)) {
       _listTimer ??= Timer.periodic(_listEvery, (_) => _askList({'cmd': 'status'}));
     } else {
       _listTimer?.cancel();

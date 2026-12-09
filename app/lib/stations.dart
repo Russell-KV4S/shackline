@@ -1,6 +1,7 @@
 /// How stations are named, and typing one in.
 library;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
@@ -131,6 +132,100 @@ class StationField extends StatelessWidget {
                   ),
               ],
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A box for a talkgroup, by number or by part of its name. Underneath it names
+/// the number, or lists the talkgroups that fit what was typed, all of them while
+/// nothing is typed. Tapping one puts its number in the box.
+class GroupField extends StatelessWidget {
+  const GroupField(this.session, this.controller, {super.key, required this.fieldKey, required this.label, this.helper, this.error, this.autofocus = false, this.onChanged, this.onSubmitted});
+
+  final Session session;
+  final TextEditingController controller;
+  final Key fieldKey;
+  final String label;
+  final String? helper;
+  final String? error;
+  final bool autofocus;
+  final VoidCallback? onChanged;
+  final VoidCallback? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 4,
+      children: [
+        TextField(
+          key: fieldKey,
+          controller: controller,
+          autofocus: autofocus,
+          style: mono.copyWith(fontSize: 16),
+          decoration: boxed(context, label, helper: helper).copyWith(errorText: error),
+          autocorrect: false,
+          enableSuggestions: false,
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r"[A-Za-z0-9 ./'&()-]")), LengthLimitingTextInputFormatter(40)],
+          onChanged: (_) => onChanged?.call(),
+          onSubmitted: (_) => onSubmitted?.call(),
+          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+        ),
+        // The choices belong to the box: tapping one is not tapping outside it.
+        TextFieldTapRegion(child: ListenableBuilder(listenable: controller, builder: (context, _) => _choices(context))),
+      ],
+    );
+  }
+
+  Widget _choices(BuildContext context) {
+    final text = controller.text.trim();
+    final soft = TextStyle(fontSize: 12, color: context.colours.soft);
+    if (session.groupListing.count == 0) {
+      return Text('The talkgroup list is not loaded (see Settings). Type the number.', style: soft);
+    }
+    if (RegExp(r'^[0-9]+$').hasMatch(text)) {
+      final id = int.tryParse(text);
+      final name = id == null ? null : session.groupName(id);
+      if (name != null) return Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft);
+    }
+    final found = session.findGroups(text);
+    if (found.isEmpty) return Text('No such talkgroup in the list.', style: soft);
+    if (found.length == 1 && controller.text.trim() == '${found.single.id}') {
+      return Text(found.single.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: soft);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(text.isEmpty ? 'Or choose one:' : 'Choose one:', style: soft),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 200),
+          child: ListView(
+            key: const Key('group-choices'),
+            shrinkWrap: true,
+            children: [
+              for (final g in found)
+                Material(
+                  color: context.colours.page,
+                  shape: Border(bottom: BorderSide(color: context.colours.rule)),
+                  child: InkWell(
+                    onTap: () {
+                      controller.text = '${g.id}';
+                      onChanged?.call();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      child: Row(spacing: 10, children: [
+                        SizedBox(width: 72, child: Text('${g.id}', style: mono.copyWith(fontSize: 13, fontWeight: FontWeight.w700))),
+                        Expanded(child: Text(g.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13))),
+                      ]),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ],

@@ -381,6 +381,14 @@ class _SettingsPageState extends State<SettingsPage> {
       _ when list.count == 0 => 'No list yet, so stations show as numbers.',
       _ => '${_count(list.count)} IDs listed${list.updated == null ? '' : ', saved ${_date(list.updated!)}'}.',
     };
+    final groups = session.groupListing;
+    final groupsBusy = groups.busy != null;
+    final groupsStanding = switch (groups.busy) {
+      'downloading' => 'Downloading the talkgroup list.',
+      'loading' => 'Reading the talkgroup list.',
+      _ when groups.count == 0 => 'No talkgroup list yet, so talkgroups show as numbers.',
+      _ => '${_count(groups.count)} talkgroups listed${groups.updated == null ? '' : ', saved ${_date(groups.updated!)}'}.',
+    };
     return [
       const Text('Shows who each DMR ID belongs to, using the RadioID.net list. The whole list is kept on this computer, so the IDs you hear are not sent to anyone.'),
       Text(standing, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -407,6 +415,14 @@ class _SettingsPageState extends State<SettingsPage> {
       Align(
         alignment: Alignment.centerLeft,
         child: OutlinedButton(onPressed: busy ? null : () => session.importList(_file.text), child: const Text('Import file')),
+      ),
+      const Divider(),
+      const Text('Names the talkgroups you can join, using the list FreeSTAR publishes. It is fetched with a plain request that says nothing about you, and kept on this computer. It follows the same switch: updated when Shackline starts, if over a day old.'),
+      Text(groupsStanding, style: const TextStyle(fontWeight: FontWeight.w600)),
+      if (groups.problem != null) Text('Last attempt failed: ${groups.problem}', style: TextStyle(color: context.colours.red)),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton(key: const Key('groups-update'), onPressed: groupsBusy ? null : session.updateGroups, child: const Text('Update talkgroups now')),
       ),
     ];
   }
