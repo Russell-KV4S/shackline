@@ -14,7 +14,7 @@ use shackline_core::{clean, directory};
 use crate::store;
 
 /// FreeSTAR's list, in the form it publishes for programs.
-pub const SOURCE: &str = "https://freestar.network/downloads/talkgroup_ids.json";
+pub const SOURCE: &str = "https://api.freestar.network/v1/talkgroup_ids.json";
 
 const FILE: &str = "talkgroups.json";
 /// A list older than this is fetched again when the program starts.

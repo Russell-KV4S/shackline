@@ -288,7 +288,7 @@ fn prefer(request: &str) -> Result<Value, String> {
 /// Most stations named in one reply to a search.
 const MATCHES: usize = 6;
 /// Most talkgroups named in one reply to a search: the whole list, as it stands.
-const GROUP_MATCHES: usize = 300;
+const GROUP_MATCHES: usize = 1000;
 
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "lowercase")]
