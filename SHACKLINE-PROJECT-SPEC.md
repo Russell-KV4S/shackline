@@ -32,7 +32,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Turning scanning of talkgroups off (section 6) | yes, from release 0.1.4 (5 December) | yes: against the stand-in server and screen tests | **no** |
 | Backup and restore of settings, by hand or automatic, in a chosen folder (section 7e) | yes, from release 0.1.7 (5 December) | yes: engine, screen and stand-in server tests; the system's folder and file windows were opened and answered by a script; **the section has not been looked at in the real window** | not applicable |
 | Volume sliders for received audio and the microphone, and microphone options: cut low rumble, noise gate, automatic gain control (section 6) | yes, from release 0.1.8 (5 December) | yes: unit tests on generated tones, engine and screen tests; **not heard with a real voice** | **no** |
-| TX and RX lights with level bars under the sliders (section 6) | yes, for release 0.1.15 (16 December) | unit tests of the meter and screen tests; engine test checks added but **not run on this PC yet** | **no** |
+| TX and RX lights with level bars under the sliders (section 6) | yes, from release 0.1.15 (16 December) | yes: unit tests of the meter, engine and screen tests; **not looked at in the real window** | **no** |
 | Recent stations to pick in the message panel's To field, each marked on or not on now by asking the server (section 7a) | yes, from release 0.1.9 (7 December) | yes: unit, engine and screen tests against stand-ins | **no: whether TetraX answers the question is not known** |
 | **TetraX dashboard** link in the left menu, opening the network's site (https://tetra.freestar.network) in the computer's browser | yes, from release 0.1.10 (7 December); the address corrected in 0.1.11 | yes: screen test; **not clicked in the real window** | not applicable |
 | Callsign boxes (login, Settings, call box, message To field) turn what is typed into capitals | yes, from release 0.1.12 (9 December) | yes: screen test; **not looked at in the real window** | not applicable |
@@ -282,7 +282,7 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
 | `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 132 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 133 checks of the app's C interface against the stand-in server |
 | `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
 | `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
