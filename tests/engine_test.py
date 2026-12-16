@@ -159,6 +159,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     call = over[2:18]
     check("press starts a group transmission", over[:2] == b"\xf1\x02" and over[18:26] == struct.pack("<II", US, 91))
     check("shows transmitting", e.wait(lambda s: s["transmitting"]))
+    check("and how loud the microphone is", e.wait(lambda s: s["tx_level"] > 0))
     e.command("press")
     time.sleep(0.6)
     e.command("release")
@@ -166,7 +167,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("release ends it; a second press changed nothing", idle[2:18] == call and all(m[:2] == b"\xf2\x00" for m in blocks))
     # The last block of an early release is padded with silence, so it is not compared.
     check("voice is identical to ETSI's encoder", len(blocks) > 5 and [m[20:] for m in blocks[:-1]] == EXPECTED[:len(blocks) - 1])
-    check("shows not transmitting", e.wait(lambda s: not s["transmitting"]))
+    check("shows not transmitting", e.wait(lambda s: not s["transmitting"]) and e.last["tx_level"] == 0)
     check("says it was released", e.said("(released)"))
 
     e.command("group", id=92)
@@ -183,9 +184,9 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     for b in EXPECTED[:10]:
         voice(group_call, b)
         time.sleep(0.06)
-    check("shows who is heard", e.wait(lambda s: s["heard"] == {"group": 91, "source": THEM, "private": False}))
+    check("shows who is heard, and how loud", e.wait(lambda s: s["heard"] == {"group": 91, "source": THEM, "private": False} and s["rx_level"] > 0))
     send(msg(3, group_call, bytes([0])))
-    check("and when they stop", e.wait(lambda s: s["heard"] is None))
+    check("and when they stop", e.wait(lambda s: s["heard"] is None and s["rx_level"] == 0))
     check("records the call", e.said("saved ") and any(f.endswith(f"g91-{THEM}.wav") for f in os.listdir(os.path.join(folder, "Shackline-recordings"))))
 
     def recordings(cmd, **more):
@@ -324,7 +325,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     time.sleep(0.3)
     check("the talk button leaves full duplex alone", e.poll()["transmitting"] and not e.last["muted"])
     e.command("talk")
-    check("mutes", e.wait(lambda s: s["muted"] and s["transmitting"]))
+    check("mutes", e.wait(lambda s: s["muted"] and s["transmitting"] and s["tx_level"] == 0))
     e.command("talk")
     check("unmutes", e.wait(lambda s: not s["muted"]))
     while not received.empty():

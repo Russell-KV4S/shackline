@@ -239,7 +239,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
     let transmitter = Transmitter::new(Box::new(encoder), config.issi, options.limit);
     let mut station = Station {
         receiver: Receiver::new(Box::new(decoder)),
-        sinks: Sinks { player, recorder: options.record.map(record::Recorder::indexed), mute: false },
+        sinks: Sinks { player, recorder: options.record.map(record::Recorder::indexed), mute: false, meter: Default::default() },
         talk: Some(Talk::new(transmitter, options.talk, options.send)),
         calls: Some(Calls::new(config.issi)),
         dial: None,

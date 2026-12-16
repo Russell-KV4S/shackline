@@ -26,6 +26,9 @@ With several talkgroups joined, Shackline scans them. Turn Scan off, above the
 list, to hear only the group marked Transmit.
 
 The "Sound on" button beside the talk bar mutes what you receive.
+Under the RX and TX sliders, the TX light shows red while you transmit and the RX
+light shows while a station is heard. Each bar shows how loud the audio is.
+TetraX gives no radio signal strength, so the bars measure audio level only.
 A transmission stops by itself after 60 seconds; Settings offers 30 to 180, and
 the talk button counts down.
 

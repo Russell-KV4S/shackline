@@ -19,6 +19,8 @@ class FakeBackend implements Backend {
   String? failure;
   bool transmitting = false;
   int? left;
+  int rxLevel = 0;
+  int txLevel = 0;
   Json call = {'phase': 'idle', 'peer': 0, 'duplex': false, 'theirs': false};
   Json? heard;
 
@@ -202,6 +204,8 @@ class FakeBackend implements Backend {
         'left': left,
         'muted': false,
         'heard': heard,
+        'rx_level': rxLevel,
+        'tx_level': txLevel,
         'call': call,
       };
   }
@@ -393,6 +397,44 @@ void main() {
     session.shutDown();
   });
 
+  testWidgets('the signal lights show transmitting, receiving and how loud', (tester) async {
+    final (backend, session) = await connected(tester);
+    double level(String which) => tester.widget<FractionallySizedBox>(find.byKey(Key('$which-level'))).widthFactor!;
+    // Under the sliders, above the talk button.
+    expect(tester.getBottomLeft(find.byKey(const Key('mic-volume'))).dy, lessThan(tester.getTopLeft(find.byKey(const Key('tx-off'))).dy));
+    expect(tester.getBottomLeft(find.byKey(const Key('tx-off'))).dy, lessThan(tester.getTopLeft(find.byKey(const Key('talk'))).dy));
+    expect(find.byKey(const Key('tx-off')), findsOneWidget);
+    expect(find.byKey(const Key('rx-off')), findsOneWidget);
+    expect((level('tx'), level('rx')), (0, 0));
+
+    backend
+      ..transmitting = true
+      ..txLevel = 60;
+    await tester.pump(tick);
+    expect(find.byKey(const Key('tx-on')), findsOneWidget);
+    expect(find.byKey(const Key('rx-off')), findsOneWidget);
+    expect((level('tx'), level('rx')), (0.6, 0));
+
+    backend
+      ..transmitting = false
+      ..txLevel = 0
+      ..heard = {'group': 91, 'source': 2222222, 'private': false}
+      ..rxLevel = 95;
+    await tester.pump(tick);
+    expect(find.byKey(const Key('tx-off')), findsOneWidget);
+    expect(find.byKey(const Key('rx-on')), findsOneWidget);
+    expect((level('tx'), level('rx')), (0, 0.95));
+
+    // A level with nobody heard is not shown.
+    backend
+      ..heard = null
+      ..rxLevel = 40;
+    await tester.pump(tick);
+    expect(find.byKey(const Key('rx-off')), findsOneWidget);
+    expect(level('rx'), 0);
+    session.shutDown();
+  });
+
   testWidgets('the space bar talks, but not while typing a number', (tester) async {
     final (backend, session) = await connected(tester);
     await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
@@ -524,8 +566,9 @@ void main() {
     expect(session.volume, greaterThan(100));
     expect(backend.preferred.last, {'volume': session.volume});
     expect(find.text('${session.volume}%'), findsOneWidget);
-    expect(find.text('RX'), findsOneWidget);
-    expect(find.text('TX'), findsOneWidget);
+    // Each on its slider and on its signal light.
+    expect(find.text('RX'), findsNWidgets(2));
+    expect(find.text('TX'), findsNWidgets(2));
     session.setVolume(900);
     expect(session.volume, 200);
     session.shutDown();

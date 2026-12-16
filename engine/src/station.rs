@@ -12,6 +12,7 @@ use shackline_core::voice::{Output, Receiver};
 
 use crate::audio::{Microphone, Player};
 use crate::library::About;
+use crate::meter::Meter;
 use crate::presence::{self, Profile};
 use crate::record::Recorder;
 use crate::{cast, hint, keyboard, say};
@@ -22,6 +23,8 @@ pub struct Sinks {
     pub recorder: Option<Recorder>,
     /// Set while transmitting, so that the speaker does not feed the microphone.
     pub mute: bool,
+    /// How loud received audio is as it arrives, before the RX volume.
+    pub meter: Meter,
 }
 
 impl Sinks {
@@ -34,6 +37,7 @@ impl Sinks {
                 }
             }
             Output::Audio { data, samples } => {
+                self.meter.take(samples, Instant::now());
                 if !self.mute {
                     if let Some(p) = &mut self.player {
                         p.push(samples);
@@ -118,6 +122,10 @@ pub struct Status {
     /// Talkgroup (or other station), source, individual call.
     pub heard: Option<(u32, u32, bool)>,
     pub call: View,
+    /// How loud received audio is, 0 to 100 (a dB scale), while a station is heard.
+    pub rx_level: u8,
+    /// How loud what we send is, 0 to 100, while on the air with the microphone open.
+    pub tx_level: u8,
 }
 
 pub fn command(line: &str) -> Command {
@@ -158,6 +166,8 @@ pub struct Talk {
     voice: Vec<i16>,
     /// Transmissions finished and waiting to be saved.
     recorded: Vec<(About, Vec<i16>)>,
+    /// How loud what we send is, after the TX volume and the microphone options.
+    meter: Meter,
 }
 
 /// Longest single recording of our own transmission (five minutes).
@@ -170,7 +180,7 @@ enum Target {
 
 impl Talk {
     pub fn new(transmitter: Transmitter, group: Option<u32>, file: Option<Vec<i16>>) -> Self {
-        Talk { transmitter, group, file, source: None, gaps: 0, muted: false, over: None, voice: Vec::new(), recorded: Vec::new() }
+        Talk { transmitter, group, file, source: None, gaps: 0, muted: false, over: None, voice: Vec::new(), recorded: Vec::new(), meter: Meter::default() }
     }
 
     fn begin(&mut self, to: u32, private: bool) {
@@ -189,6 +199,7 @@ impl Talk {
 
     /// Transmits `samples`, and keeps them for the recording.
     fn send_voice(&mut self, samples: &[i16], out: &mut Vec<Vec<u8>>) {
+        self.meter.take(samples, Instant::now());
         self.transmitter.push(samples, out);
         self.voice.extend_from_slice(samples);
         if self.voice.len() >= LONGEST_OWN
@@ -327,6 +338,7 @@ impl Talk {
 
     fn finished(&mut self, sent: Option<Sent>, why: &str) {
         self.close_source();
+        self.meter.clear();
         let gaps = std::mem::take(&mut self.gaps);
         self.set_aside();
         self.over = None;
@@ -368,13 +380,21 @@ const NOTES: usize = 200;
 impl Station {
     pub fn status(&self, now: Instant) -> Status {
         let talk = self.talk.as_ref();
+        let transmitting = talk.is_some_and(|t| t.transmitter.active());
+        let muted = talk.is_some_and(|t| t.transmitter.duplex() && t.muted);
+        let heard = self.receiver.hearing(now);
         Status {
             talk_group: talk.and_then(|t| t.group),
-            transmitting: talk.is_some_and(|t| t.transmitter.active()),
+            transmitting,
             left: talk.and_then(|t| t.transmitter.remaining(now)).map(|d| d.as_millis().div_ceil(1000) as u32),
-            muted: talk.is_some_and(|t| t.transmitter.duplex() && t.muted),
-            heard: self.receiver.hearing(now),
+            muted,
+            heard,
             call: self.calls.as_ref().map(Calls::view).unwrap_or_default(),
+            rx_level: if heard.is_some() { self.sinks.meter.percent(now) } else { 0 },
+            tx_level: match talk {
+                Some(t) if transmitting && !muted => t.meter.percent(now),
+                _ => 0,
+            },
         }
     }
 
@@ -754,7 +774,7 @@ mod tests {
 
         let mut station = Station {
             receiver: Receiver::new(Box::new(Noop)),
-            sinks: Sinks { player: None, recorder: None, mute: false },
+            sinks: Sinks { player: None, recorder: None, mute: false, meter: Meter::default() },
             talk: Some(Talk::new(Transmitter::new(Box::new(Noop), 1111111, Duration::from_secs(60)), Some(91), None)),
             calls: None,
             dial: None,

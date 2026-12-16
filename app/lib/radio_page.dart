@@ -515,6 +515,7 @@ class _RadioPageState extends State<RadioPage> {
           children: [
             _VolumeSlider(session, mic: false),
             _VolumeSlider(session, mic: true),
+            _SignalPanel(session),
             Row(
               spacing: 8,
               children: [
@@ -920,6 +921,110 @@ class _VolumeSlider extends StatelessWidget {
             child: Text('$percent%', textAlign: TextAlign.end, style: TextStyle(color: percent > 100 ? context.colours.amber : context.colours.soft, fontWeight: FontWeight.w700)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// A light for transmitting and one for receiving, each with how loud it is. TetraX
+/// gives no radio signal strength, so the bars show audio level: what the
+/// microphone sends, and received audio before the RX volume (so it still moves
+/// with the sound off).
+class _SignalPanel extends StatelessWidget {
+  const _SignalPanel(this.session);
+
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final call = session.call;
+    final duplex = call.phase == Phase.connected && call.duplex;
+    // Lit exactly when the talk button is red.
+    final tx = session.transmitting && !(duplex && session.muted);
+    final rx = session.heard != null;
+    return Row(
+      spacing: 16,
+      children: [
+        Expanded(
+          child: _Signal(
+            name: 'TX',
+            on: tx,
+            level: tx ? session.txLevel : 0,
+            colour: context.colours.red,
+            tip: 'Lit while you are on the air. The bar is how loud your microphone is going out; amber means close to the top.',
+          ),
+        ),
+        Expanded(
+          child: _Signal(
+            name: 'RX',
+            on: rx,
+            level: rx ? session.rxLevel : 0,
+            colour: context.colours.accent,
+            tip: 'Lit while a station is heard. The bar is how loud it arrives, before the RX volume; amber means close to the top.',
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Signal extends StatelessWidget {
+  const _Signal({required this.name, required this.on, required this.level, required this.colour, required this.tip});
+
+  final String name;
+  final bool on;
+
+  /// 0 to 100, on a dB scale.
+  final int level;
+  final Color colour;
+  final String tip;
+
+  /// From here up the audio is close to full scale, and may be clipped.
+  static const _loud = 90;
+
+  @override
+  Widget build(BuildContext context) {
+    final key = name.toLowerCase();
+    return Tooltip(
+      message: tip,
+      child: Semantics(
+        label: on ? '$name on, level $level percent' : '$name off',
+        child: ExcludeSemantics(
+          child: Row(
+            children: [
+              SizedBox(width: 28, child: Text(name, style: TextStyle(color: on ? colour : context.colours.soft, fontWeight: FontWeight.w700))),
+              Container(
+                key: Key('$key-${on ? 'on' : 'off'}'),
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: on ? colour : context.colours.side,
+                  border: Border.all(color: on ? colour : context.colours.edge),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  height: 10,
+                  alignment: Alignment.centerLeft,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: context.colours.side,
+                    border: Border.all(color: context.colours.edge),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: FractionallySizedBox(
+                    key: Key('$key-level'),
+                    widthFactor: level.clamp(0, 100) / 100,
+                    heightFactor: 1,
+                    child: ColoredBox(color: level >= _loud ? context.colours.amber : colour),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

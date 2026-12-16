@@ -748,6 +748,8 @@ fn describe(s: Snapshot) -> Value {
         "left": status.left,
         "muted": status.muted,
         "heard": status.heard.map(|(group, source, private)| json!({ "group": group, "source": source, "private": private })),
+        "rx_level": status.rx_level,
+        "tx_level": status.tx_level,
         "call": {
             "phase": phase(status.call.phase),
             "peer": status.call.peer,

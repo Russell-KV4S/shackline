@@ -573,6 +573,12 @@ class Session extends ChangeNotifier {
   int? left;
   bool muted = false;
   Heard? heard;
+
+  /// How loud received audio is, and what we send: 0 to 100 on a dB scale, for the
+  /// lights under the volume sliders. Received audio is measured before the RX
+  /// volume; what we send, after the TX volume and the microphone options.
+  int rxLevel = 0;
+  int txLevel = 0;
   CallState call = const CallState();
   final List<String> log = [];
 
@@ -1313,7 +1319,7 @@ class Session extends ChangeNotifier {
     final h = s['heard'] as Json?;
     final next = CallState.from(s['call'] as Json?);
     final wasOnline = online;
-    final before = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, heard?.private, call.phase, call.peer, call.duplex, call.theirs, open);
+    final before = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, heard?.private, call.phase, call.peer, call.duplex, call.theirs, open, rxLevel, txLevel);
 
     online = s['link'] == 'online';
     transmitting = s['transmitting'] == true;
@@ -1321,6 +1327,8 @@ class Session extends ChangeNotifier {
     muted = s['muted'] == true;
     talkGroup = s['talk_group'] as int? ?? talkGroup;
     heard = h == null ? null : Heard(h['group'] as int, h['source'] as int, h['private'] == true);
+    rxLevel = (s['rx_level'] as num? ?? 0).toInt().clamp(0, 100);
+    txLevel = (s['tx_level'] as num? ?? 0).toInt().clamp(0, 100);
     _ringFor(next.phase);
     call = next;
     _note();
@@ -1330,7 +1338,7 @@ class Session extends ChangeNotifier {
       error = s['error'] as String?;
       _closed();
     }
-    final after = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, heard?.private, call.phase, call.peer, call.duplex, call.theirs, open);
+    final after = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, heard?.private, call.phase, call.peer, call.duplex, call.theirs, open, rxLevel, txLevel);
     // While the message panel is open, keep what it offers up to date.
     if (online && messagesOpen) ask(recentStations);
     if (lines.isNotEmpty || notes.isNotEmpty || answers.isNotEmpty || before != after || online != wasOnline) notifyListeners();
@@ -1410,6 +1418,8 @@ class Session extends ChangeNotifier {
     muted = false;
     held = false;
     heard = null;
+    rxLevel = 0;
+    txLevel = 0;
     _ringFor(Phase.idle);
     call = const CallState();
     _note();

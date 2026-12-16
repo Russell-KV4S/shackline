@@ -293,7 +293,7 @@ fn main() -> ExitCode {
     let mut station = Station {
         scan: true,
         receiver: Receiver::new(Box::new(decoder)),
-        sinks: Sinks { player, recorder, mute: false },
+        sinks: Sinks { player, recorder, mute: false, meter: Default::default() },
         talk,
         calls: options.calls.then(|| Calls::new(options.config.issi)),
         dial: options.dial,
