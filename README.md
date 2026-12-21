@@ -19,7 +19,7 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Talkgroups, push-to-talk, parrot | Used on TetraX |
 | Recordings: replay what you heard and sent | Used on TetraX |
 | Individual calls, half and full duplex | Used on TetraX |
-| Text messages | None. Removed after 0.1.16; texts sent to you are not shown or acknowledged |
+| Text messages | None. Removed in 0.1.17; texts sent to you are not shown or acknowledged |
 | Callsigns and names for DMR IDs (RadioID.net list) | In use |
 | Talkgroup list from FreeSTAR: find a talkgroup by name when joining; names in the menu | Yes, from release 0.1.13 (not yet tried on TetraX) |
 | TetraX dashboard link in the menu (opens tetra.freestar.network in your browser) | Built |

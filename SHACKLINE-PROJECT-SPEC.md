@@ -13,7 +13,7 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Clean stop (time limit and Ctrl+C) | yes | time limit | yes, both |
 | Joining a talkgroup and receiving calls | yes | yes | yes: group 91, 4 December |
 | Reconnect after a lost or silent link | yes | yes | **no** |
-| Text messages (section 7a) | **no: removed after release 0.1.16** (21 December), at a user's report that they did not work | yes: engine and stand-in server tests that a text is neither shown nor acknowledged | removal **not tried** |
+| Text messages (section 7a) | **no: removed in release 0.1.17** (21 December), at a user's report that they did not work | yes: engine and stand-in server tests that a text is neither shown nor acknowledged | removal **not tried** |
 | Talkgroup list from FreeSTAR: find a talkgroup by name or number when joining, names in the menu (section 7b-2) | yes, from release 0.1.13 (9 December); longer list from 0.1.14 | yes: unit tests, `groups_test.py`, screen tests; the real file was fetched over TLS once and read (165 talkgroups; the 0.1.14 list, 417) | not applicable; **whether the list's numbers are TetraX's talkgroups is not known** |
 | Callsigns from the RadioID list (section 7b) | yes | yes, with made-up lists | yes: the owner reports it tested, 4 December; no output captured. Whether the app fetched the list or it was imported was not said |
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
@@ -168,7 +168,7 @@ What we send to take and give up the turn follows brew-server's parrot; TetraX a
 
 ## 7a. Text messages
 
-None since release 0.1.16. A user reported on 21 December that messages sent from Shackline were not delivered ("the network reports status 1"), and the owner had messaging removed. The message panel, sending, and the report back to a sender are gone. A text that arrives (`f1 0b`, `f2 01`) is ignored: it is not shown or logged, and no `f2 02` receipt is sent, so that a sender is not told it arrived. How TetraX treats a terminal that sends no receipt **has not been seen**. The earlier code is in git, up to tag `v0.1.16`.
+None from release 0.1.17. A user reported on 21 December that messages sent from Shackline were not delivered ("the network reports status 1"), and the owner had messaging removed. The message panel, sending, and the report back to a sender are gone. A text that arrives (`f1 0b`, `f2 01`) is ignored: it is not shown or logged, and no `f2 02` receipt is sent, so that a sender is not told it arrived. How TetraX treats a terminal that sends no receipt **has not been seen**. The earlier code is in git, up to tag `v0.1.16`.
 
 ## 7a-2. Who is on
 
