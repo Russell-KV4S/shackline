@@ -284,7 +284,7 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
 | `python -I tests\directory_test.py <shackline_engine.dll>` | 18 checks of the callsign list against a stand-in web server |
 | `python -I tests\groups_test.py <shackline_engine.dll>` | 17 checks of the talkgroup list against a stand-in web server |
-| `flutter test` (in `app`) | 69 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
+| `flutter test` (in `app`) | 65 checks of the screens against a stand-in engine, themes and their contrast among them; `test/native_test.dart` calls the real engine if `SHACKLINE_DATA_DIR` is set and the DLL is on the `PATH` |
 
 All but `cargo test`, `flutter test` and the directory and set-up tests need the codec set up first. `update_test.py`, `cast_test.py`, `directory_test.py` and `groups_test.py` require an engine DLL built with `cargo build --features test-hooks -p shackline-engine` (test overrides are compiled out of release builds).
 
