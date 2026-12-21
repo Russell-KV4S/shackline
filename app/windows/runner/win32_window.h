@@ -92,6 +92,9 @@ class Win32Window {
 
   bool quit_on_close_ = false;
 
+  // Normal or maximized, as it was last.
+  int show_command_ = SW_SHOWNORMAL;
+
   // window handle for top level window.
   HWND window_handle_ = nullptr;
 

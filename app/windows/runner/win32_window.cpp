@@ -4,6 +4,7 @@
 #include <flutter_windows.h>
 
 #include "resource.h"
+#include "window_place.h"
 
 namespace {
 
@@ -25,6 +26,9 @@ constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
+
+// Waits for the window to settle before its place is noted.
+constexpr UINT_PTR kPlaceTimer = 1;
 
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
@@ -145,12 +149,13 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
+  show_command_ = RestoreWindowPlace(window);
 
   return OnCreate();
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return ShowWindow(window_handle_, show_command_);
 }
 
 // static
@@ -186,6 +191,24 @@ Win32Window::MessageHandler(HWND hwnd,
         PostQuitMessage(0);
       }
       return 0;
+
+    // Noted shortly after any move or resize as well as on closing, because
+    // installing an update ends the program without closing the window.
+    case WM_WINDOWPOSCHANGED:
+      SetTimer(hwnd, kPlaceTimer, 500, nullptr);
+      break;  // Still handled below: it sends WM_SIZE.
+
+    case WM_TIMER:
+      if (wparam == kPlaceTimer) {
+        KillTimer(hwnd, kPlaceTimer);
+        SaveWindowPlace(hwnd);
+        return 0;
+      }
+      break;
+
+    case WM_ENDSESSION:
+      SaveWindowPlace(hwnd);
+      break;
 
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
