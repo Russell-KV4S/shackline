@@ -38,8 +38,6 @@ pub struct Settings {
     pub callsign: String,
     /// The user has hidden the side menu.
     pub hide_menu: bool,
-    /// The user keeps the message panel open.
-    pub messages: bool,
     /// The callsign list is only fetched when the user asks.
     pub manual_list: bool,
     /// New releases are only looked for when the user asks.

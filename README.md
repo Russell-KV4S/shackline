@@ -1,6 +1,6 @@
 # Shackline
 
-An independent radio-amateur client for **FreeSTAR TetraX**: talk on talkgroups, make individual calls and send text messages over the internet, with no TETRA radio.
+An independent radio-amateur client for **FreeSTAR TetraX**: talk on talkgroups and make individual calls over the internet, with no TETRA radio.
 
 Shackline is not affiliated with or endorsed by FreeSTAR, TetraX or TetraPack. It is for licensed radio amateurs, for non-commercial use of the network.
 
@@ -19,9 +19,7 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | Talkgroups, push-to-talk, parrot | Used on TetraX |
 | Recordings: replay what you heard and sent | Used on TetraX |
 | Individual calls, half and full duplex | Used on TetraX |
-| Text messages to a station | Used on TetraX |
-| Text messages to a talkgroup | Built; **not yet tried on TetraX** |
-| Recent stations to pick in the message To field, marked on or not on now (asks the server) | Built; **not yet tried on TetraX** |
+| Text messages | None. Removed after 0.1.16; texts sent to you are not shown or acknowledged |
 | Callsigns and names for DMR IDs (RadioID.net list) | In use |
 | Talkgroup list from FreeSTAR: find a talkgroup by name when joining; names in the menu | Yes, from release 0.1.13 (not yet tried on TetraX) |
 | TetraX dashboard link in the menu (opens tetra.freestar.network in your browser) | Built |
@@ -77,7 +75,7 @@ The program is built to `.shackline\app-build\build\windows\x64\runner\Release\s
 
 The password is saved only if you ask, in Windows Credential Manager. Other settings are in `%APPDATA%\Shackline\settings.json`. Use your ID on one program or radio at a time.
 
-FreeSTAR may text you a personal password on first login, so **remove it before showing anyone your messages or log**.
+FreeSTAR may send a personal password as a text on first login. Shackline does not show texts, so read it with another client or radio.
 
 ## Command line program
 
@@ -103,7 +101,7 @@ The other tests run against a stand-in server in `tests` and need reference file
 
 | Folder | Content |
 |---|---|
-| `core` | Protocol, login, connection, text messages and call handling |
+| `core` | Protocol, login, connection and call handling |
 | `codec` | Fetches, builds and loads ETSI's codec on the user's computer |
 | `updater` | Checks and installs new releases; signs them |
 | `engine` | Audio, recordings, settings; the app's C interface |

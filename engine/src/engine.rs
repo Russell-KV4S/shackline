@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use shackline_codec::{Decoder, Encoder};
 use shackline_core::call::{Calls, Phase};
 use shackline_core::client::{self, Config, Event, Stats};
-use shackline_core::text::{Note, Texts};
 use shackline_core::transmit::Transmitter;
 use shackline_core::voice::Receiver;
 
@@ -66,8 +65,6 @@ pub struct Snapshot {
     pub status: Status,
     /// Messages since the last time of asking.
     pub log: Vec<String>,
-    /// News of text messages since then.
-    pub texts: Vec<Note>,
     /// What the server said since then about stations asked about.
     pub profiles: Vec<Profile>,
 }
@@ -78,7 +75,6 @@ struct Shared {
     error: Option<String>,
     status: Status,
     log: VecDeque<String>,
-    texts: Vec<Note>,
     profiles: Vec<Profile>,
 }
 
@@ -146,7 +142,7 @@ impl Engine {
 
     pub fn poll(&self) -> Snapshot {
         let mut s = lock(&self.shared);
-        Snapshot { link: s.link, error: s.error.clone(), status: s.status, log: s.log.drain(..).collect(), texts: std::mem::take(&mut s.texts), profiles: std::mem::take(&mut s.profiles) }
+        Snapshot { link: s.link, error: s.error.clone(), status: s.status, log: s.log.drain(..).collect(), profiles: std::mem::take(&mut s.profiles) }
     }
 
     /// Ends transmissions and calls, deregisters and closes. If the server cannot be
@@ -244,9 +240,7 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         calls: Some(Calls::new(config.issi)),
         dial: None,
         keys: Some(typed),
-        texts: Texts::new(config.issi),
         scan: options.scan,
-        notes: Vec::new(),
         profiles: Vec::new(),
     };
     station.tune(Instant::now());
@@ -282,14 +276,9 @@ fn run(options: Options, typed: Queue<Command>, stop: &AtomicBool, shared: &Mute
         }
         let mut s = lock(shared);
         s.status = status;
-        s.texts.append(&mut station.notes);
         s.profiles.append(&mut station.profiles);
         let extra = s.profiles.len().saturating_sub(presence::MOST * 4);
         s.profiles.drain(..extra);
-        if s.texts.len() > LOG {
-            let extra = s.texts.len() - LOG;
-            s.texts.drain(..extra);
-        }
         if let Some(link) = link {
             s.link = link;
         }

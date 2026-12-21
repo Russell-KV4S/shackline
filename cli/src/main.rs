@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use shackline_codec::{Decoder, Encoder, Step};
 use shackline_core::call::Calls;
 use shackline_core::client::{self, Config, Stats};
-use shackline_core::text::Texts;
 use shackline_core::transmit::Transmitter;
 use shackline_core::voice::Receiver;
 
@@ -173,14 +172,13 @@ fn read_password(from_stdin: bool) -> std::io::Result<String> {
 
 fn summary(stats: &Stats, ran: Duration) -> String {
     format!(
-        "ran {} s, connected {} s, longest session {} s, sessions {}, messages {}, voice frames {}, texts {}",
+        "ran {} s, connected {} s, longest session {} s, sessions {}, messages {}, voice frames {}",
         ran.as_secs(),
         stats.connected.as_secs(),
         stats.longest.as_secs(),
         stats.sessions,
         stats.messages,
-        stats.voice_frames,
-        stats.texts
+        stats.voice_frames
     )
 }
 
@@ -298,8 +296,6 @@ fn main() -> ExitCode {
         calls: options.calls.then(|| Calls::new(options.config.issi)),
         dial: options.dial,
         keys,
-        texts: Texts::new(options.config.issi),
-        notes: Vec::new(),
         profiles: Vec::new(),
     };
     let result = client::run(&options.config, &stop, &mut stats, &mut say, &mut |event, out| station.handle(event, out));

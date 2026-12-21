@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'cast.dart';
 import 'main.dart';
-import 'messages.dart';
 import 'recordings.dart';
 import 'session.dart';
 import 'settings.dart';
@@ -24,14 +23,10 @@ class RadioPage extends StatefulWidget {
 
 class _RadioPageState extends State<RadioPage> {
   static const _menuWidth = 232.0;
-  static const _messagesWidth = 320.0;
   /// Narrower than this, the side menu covers the screen instead of sharing it.
   static const _menuDocks = 820.0;
-  /// The least the middle of the screen is squeezed to.
-  static const _middle = 460.0;
 
   final _number = TextEditingController();
-  final _compose = Compose();
   bool _showLog = false;
 
   /// The menu, opened over a narrow window.
@@ -75,7 +70,6 @@ class _RadioPageState extends State<RadioPage> {
     HardwareKeyboard.instance.removeHandler(_hardwareKey);
     session.release();
     _number.dispose();
-    _compose.dispose();
     super.dispose();
   }
 
@@ -155,36 +149,20 @@ class _RadioPageState extends State<RadioPage> {
   bool get _docks => MediaQuery.sizeOf(context).width >= _menuDocks;
   bool get _menuShown => _docks ? session.menuOpen : _menuOver;
 
-  /// Whether the message panel has room beside the rest.
-  bool get _messagesDock => MediaQuery.sizeOf(context).width - (_docks && session.menuOpen ? _menuWidth : 0) - _messagesWidth >= _middle;
-
   void _showMenu(bool show) {
     if (_docks) {
       session.setMenuOpen(show);
     } else {
       if (show) session.release();
-      if (show && session.messagesOpen) session.setMessagesOpen(false);
       setState(() => _menuOver = show);
     }
-  }
-
-  void _showMessages(bool show) {
-    if (show && !_messagesDock) session.release();
-    if (show) setState(() => _menuOver = false);
-    session.setMessagesOpen(show);
   }
 
   /// Puts a station from the list in the number box, bringing the box into view.
   /// It does not call.
   void _pick(int station) {
     _number.text = '$station';
-    if (session.messagesOpen) _compose.address(station, group: false);
     if (!_menuShown) _showMenu(true);
-  }
-
-  void _writeTo(int station) {
-    _compose.address(station, group: false);
-    _showMessages(true);
   }
 
   Future<void> _openDashboard() async {
@@ -202,8 +180,6 @@ class _RadioPageState extends State<RadioPage> {
   Widget build(BuildContext context) {
     final menuDocked = _docks && session.menuOpen;
     final menuOver = !_docks && _menuOver;
-    final messagesDocked = session.messagesOpen && _messagesDock;
-    final messagesOver = session.messagesOpen && !_messagesDock;
     final width = MediaQuery.sizeOf(context).width;
     return Scaffold(
       appBar: TopBar(
@@ -227,18 +203,6 @@ class _RadioPageState extends State<RadioPage> {
             const SizedBox(width: 12),
             CastToggle(session),
             RecordingsButton(session),
-            IconButton(
-              icon: Badge(
-                isLabelVisible: session.unread > 0,
-                label: Text('${session.unread}'),
-                backgroundColor: Brand.orange,
-                textColor: Brand.ink,
-                child: Icon(session.messagesOpen ? Icons.chat_bubble : Icons.chat_bubble_outline, size: 20),
-              ),
-              color: context.colours.onBar,
-              tooltip: session.messagesOpen ? 'Hide messages' : 'Show messages',
-              onPressed: () => _showMessages(!session.messagesOpen),
-            ),
           ],
         ),
         body: SafeArea(
@@ -261,26 +225,22 @@ class _RadioPageState extends State<RadioPage> {
                         ],
                       ),
                     ),
-                    if (messagesDocked) SizedBox(width: _messagesWidth, child: _messagePanel()),
                   ],
                 ),
               ),
-              if (menuOver || messagesOver)
+              if (menuOver)
                 Positioned.fill(
                   child: GestureDetector(
-                    onTap: () => menuOver ? _showMenu(false) : _showMessages(false),
+                    onTap: () => _showMenu(false),
                     child: const ColoredBox(color: Color(0x66000000)),
                   ),
                 ),
               if (menuOver) Positioned(left: 0, top: 0, bottom: 0, width: _menuWidth, child: _menu()),
-              if (messagesOver) Positioned(right: 0, top: 0, bottom: 0, width: width < _messagesWidth ? width : _messagesWidth, child: _messagePanel()),
             ],
           ),
         ),
     );
   }
-
-  Widget _messagePanel() => MessagePanel(session, _compose, onClose: () => _showMessages(false));
 
   /// Logging in again would end a call or cut a transmission short.
   bool get _changeable => session.call.phase == Phase.idle && !session.transmitting;
@@ -501,7 +461,7 @@ class _RadioPageState extends State<RadioPage> {
             ],
           ),
         ),
-        Expanded(child: _showLog ? _Log(session.log) : _History(session, onPick: _pick, onWrite: _writeTo)),
+        Expanded(child: _showLog ? _Log(session.log) : _History(session, onPick: _pick)),
       ],
     );
   }
@@ -691,19 +651,17 @@ String _length(Over o) {
 
 /// The overs heard and sent, newest first.
 class _History extends StatelessWidget {
-  const _History(this.session, {required this.onPick, required this.onWrite});
+  const _History(this.session, {required this.onPick});
 
   final Session session;
   final void Function(int station) onPick;
-  final void Function(int station) onWrite;
 
-  static Widget _cells(Widget time, Widget station, Widget to, Widget length, [Widget? write]) => Row(
+  static Widget _cells(Widget time, Widget station, Widget to, Widget length) => Row(
         children: [
           SizedBox(width: 64, child: time),
           Expanded(flex: 7, child: station),
           Expanded(flex: 4, child: to),
           SizedBox(width: 56, child: Align(alignment: Alignment.centerRight, child: length)),
-          SizedBox(width: 44, height: 32, child: write),
         ],
       );
 
@@ -757,15 +715,6 @@ class _History extends StatelessWidget {
                       ),
                       _text(to, plain),
                       _text(_length(o), plain),
-                      other == null
-                          ? null
-                          : IconButton(
-                              padding: EdgeInsets.zero,
-                              icon: const Icon(Icons.chat_bubble_outline, size: 16),
-                              color: context.colours.soft,
-                              tooltip: 'Message ${session.label(other)}',
-                              onPressed: () => onWrite(other),
-                            ),
                     ),
                   ),
                 ),

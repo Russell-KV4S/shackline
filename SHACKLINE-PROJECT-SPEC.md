@@ -13,10 +13,8 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Clean stop (time limit and Ctrl+C) | yes | time limit | yes, both |
 | Joining a talkgroup and receiving calls | yes | yes | yes: group 91, 4 December |
 | Reconnect after a lost or silent link | yes | yes | **no** |
-| Text messages to a person: receive, show and acknowledge | yes | yes | yes: the owner reports it tested, 4 December; no output captured |
-| Text messages to a person: send (section 7a) | yes | yes, against the stand-in server | yes: the owner reports it tested, 4 December; no output captured. Delivery state not mentioned |
-| Text messages to a talkgroup | yes | yes, against the stand-in server | **no** |
-| Talkgroup list from FreeSTAR: find a talkgroup by name or number when joining or messaging, names in the menu (section 7b-2) | yes, from release 0.1.13 (9 December); longer list from 0.1.14 | yes: unit tests, `groups_test.py`, screen tests; the real file was fetched over TLS once and read (165 talkgroups; the 0.1.14 list, 417) | not applicable; **whether the list's numbers are TetraX's talkgroups is not known** |
+| Text messages (section 7a) | **no: removed after release 0.1.16** (21 December), at a user's report that they did not work | yes: engine and stand-in server tests that a text is neither shown nor acknowledged | removal **not tried** |
+| Talkgroup list from FreeSTAR: find a talkgroup by name or number when joining, names in the menu (section 7b-2) | yes, from release 0.1.13 (9 December); longer list from 0.1.14 | yes: unit tests, `groups_test.py`, screen tests; the real file was fetched over TLS once and read (165 talkgroups; the 0.1.14 list, 417) | not applicable; **whether the list's numbers are TetraX's talkgroups is not known** |
 | Callsigns from the RadioID list (section 7b) | yes | yes, with made-up lists | yes: the owner reports it tested, 4 December; no output captured. Whether the app fetched the list or it was imported was not said |
 | Voice decoding, WAV recording | yes | yes, identical to ETSI's decoder | yes: four recordings on 4 December |
 | Playback on the default output | yes | audio reached the device | yes: reported clear on 4 December |
@@ -34,9 +32,8 @@ Date: 4 December 2026. Covers stage 1 (login), stage 2 (receiving group calls), 
 | Volume sliders for received audio and the microphone, and microphone options: cut low rumble, noise gate, automatic gain control (section 6) | yes, from release 0.1.8 (5 December) | yes: unit tests on generated tones, engine and screen tests; **not heard with a real voice** | **no** |
 | TX and RX lights with level bars under the sliders (section 6) | yes, from release 0.1.15 (16 December) | yes: unit tests of the meter, engine and screen tests; **not looked at in the real window** | **no** |
 | The window opens where it was last, at the same size (section 11) | yes, from release 0.1.16 (21 December) | yes: by script against the built app on three screens at the same scaling; **mixed scaling and unplugging a screen not tried** | not applicable |
-| Recent stations to pick in the message panel's To field, each marked on or not on now by asking the server (section 7a) | yes, from release 0.1.9 (7 December) | yes: unit, engine and screen tests against stand-ins | **no: whether TetraX answers the question is not known** |
 | **TetraX dashboard** link in the left menu, opening the network's site (https://tetra.freestar.network) in the computer's browser | yes, from release 0.1.10 (7 December); the address corrected in 0.1.11 | yes: screen test; **not clicked in the real window** | not applicable |
-| Callsign boxes (login, Settings, call box, message To field) turn what is typed into capitals | yes, from release 0.1.12 (9 December) | yes: screen test; **not looked at in the real window** | not applicable |
+| Callsign boxes (login, Settings, call box) turn what is typed into capitals | yes, from release 0.1.12 (9 December) | yes: screen test; **not looked at in the real window** | not applicable |
 | Fixes from a full code review: talk-key and talk-state guards, reconnect and replay timing, updater roll-back, codec loading, storage writes, Cast stopping, text time stamps; test hooks compiled out of releases | yes, from release 0.1.10 (7 December) | yes: unit, engine, screen and stand-in server tests | **no** |
 | Push-to-talk on a talkgroup | yes | yes, with a file as the source: identical to ETSI's encoder | yes: parrot 9990 on 4 December |
 | Microphone capture | yes | not by an automated test | yes: parrot playback reported good on 4 December |
@@ -51,7 +48,7 @@ Platforms: Windows x64 only so far.
 
 | Folder | Content |
 |---|---|
-| `core` (`shackline-core`) | `proto` messages, `client` login and connection, `sds` text, `voice` call reception, `call` individual calls, `transmit` push-to-talk. No interface or audio device code |
+| `core` (`shackline-core`) | `proto` messages, `client` login and connection, `voice` call reception, `call` individual calls, `transmit` push-to-talk. No interface or audio device code |
 | `codec` (`shackline-codec`) | Builds and loads ETSI's speech coder and decoder (section 8), behind the `SpeechEncoder` and `SpeechDecoder` traits |
 | `engine` (`shackline-engine`) | `audio` playback and microphone, `record` WAV files, `library` the app's recordings, `replay` playing them, `station` ties calls to them and acts on commands, `engine` runs a connection on its own thread, `store` settings and password, `ffi` the C interface |
 | `cli` (`shackline`) | Command line program |
@@ -96,11 +93,11 @@ Two octets (class, type), then little-endian fields. Offsets are from the start 
 | Setup accept, alerting `f1 05/07` | nothing further | Accept then alerting sent when we are called (no alerting if the set-up's method is 0); either one received means the other end is ringing |
 | Connect confirm `f1 09` | grant 18, permission 19 | Sent with grant 1, permission 0 |
 | Transmit granted, idle `f1 0c/0d` | grant 18, permission 19 | Sent as 0, 0 to take the turn and 1, 0 to give it up |
-| Short transfer `f1 0b` | source 18, destination 22 | Remembered for the text that follows |
+| Short transfer `f1 0b` | source 18, destination 22 | Ignored: it announces a text (section 7a) |
 | Voice `f2 00` | call id, bit length 18, data from 20 | Decoded; sent as 288 bits |
-| Text `f2 01` | as above | Shown; report `f2 02` with status 0 sent back. See section 7a |
+| Text `f2 01`, report `f2 02` | as above | Ignored: not shown, and no receipt sent. See section 7a |
 | Error `f3`, service `f4` | data from 2; service is NUL-ended JSON | Shown, except subscriber profiles `f4 02`, which go to the interface |
-| Query subscribers `f4 01` | a JSON array of ISSIs, then NUL | Sent when the interface asks about stations (section 7a) |
+| Query subscribers `f4 01` | a JSON array of ISSIs, then NUL | Sent when the interface asks about stations (section 7a-2) |
 | Anything else | | Shown as raw octets |
 
 Sources: the [Brew specification](https://wiki.tetrapack.online/tetra/specifications/brew/) and [brew-server](https://github.com/ysamouhos/brew-server). Control characters in text from the network are replaced before display.
@@ -171,18 +168,16 @@ What we send to take and give up the turn follows brew-server's parrot; TetraX a
 
 ## 7a. Text messages
 
-- Sending: short transfer `f1 0b` (call id, source 18, destination 22, 32 zero octets: 58 octets), then `f2 01` with the same call id.
-- Data (SDS-TL): `82`, flags (`04` asks for a delivery report), message reference, coding (`01` Latin-1 where every character fits, else `1a` UCS-2), text. At most 160 characters, or 80 in UCS-2.
-- To a talkgroup the destination is the group number and no report is asked for. FreeSTAR's [TetraX page](https://freestar.network/tetra) (read 4 December 2026) says short data can be sent to the stations affiliated to a group, and brew-server's `router.rs` does that. Not yet seen.
-- A report from the other station is `82 10 <status> <reference>`: status below `20` is shown as delivered. A `f2 02` with status 0 under our call id is also taken as delivered.
-- A text sent to our own ID that asks for a report gets one back automatically. Our own talkgroup texts sent back to us are ignored.
-- Sources: the Brew specification, `brew-server` and TetraTerminal's code, read on 4 December 2026. The owner reports texts to a person tested on TetraX that day; texts to a talkgroup have not been tried, and no octets were captured.
+None since release 0.1.16. A user reported on 21 December that messages sent from Shackline were not delivered ("the network reports status 1"), and the owner had messaging removed. The message panel, sending, and the report back to a sender are gone. A text that arrives (`f1 0b`, `f2 01`) is ignored: it is not shown or logged, and no `f2 02` receipt is sent, so that a sender is not told it arrived. How TetraX treats a terminal that sends no receipt **has not been seen**. The earlier code is in git, up to tag `v0.1.16`.
 
-Who is on (7 December 2026):
+## 7a-2. Who is on
+
+Added 7 December 2026.
+
 - Brew gives a terminal no way to ask who is on, and the server need not tell a terminal of others' registrations. It can only ask about given stations: "query subscribers" `f4 01` with a JSON array of ISSIs (`[2345678,3456789]`, then NUL). The specification's answer, "subscriber profiles" `f4 02`, is an object keyed by ISSI as a string, each with `call`, `text`, `active` (false when blocked) and, "when registered", `status` (shown as 1) and `date`. It gives no limits and no other values of `status`.
 - Shackline counts a station as on when `status` is present and not 0 and `active` is not false. A callsign the server gives is cleaned and shown where the RadioID list has none. At most 50 stations are asked about at once.
-- With the Station kind chosen and the To field empty, the message panel offers up to 8 recent stations (texted, heard, or called; not talkgroups, not our own ID), newest first, with a filled dot for on, an empty one for not on, and none where it is not known or the answer is over 3 minutes old. Tapping one puts its ID in the field. Where a typed callsign has several IDs, those offered are marked too.
-- While the panel is open and connected, the app asks about the offered stations, each no more than once a minute. Nothing goes on air: it is a question to the server, like the ping.
+- Where a callsign typed in the call box has several IDs or matches, those offered are marked with a filled dot for on, an empty one for not on, and none where it is not known or the answer is over 3 minutes old.
+- The app asks about the stations offered, each no more than once a minute. Nothing goes on air: it is a question to the server, like the ping.
 - Tested only against stand-ins: whether TetraX answers, what it puts in `status`, and how it treats stations never seen are not known.
 
 ## 7b. Callsign list (RadioID)
@@ -277,13 +272,13 @@ Shackline holds none of ETSI's code, as source or compiled (since 4 December 202
 
 | Command | What it shows |
 |---|---|
-| `cargo test` | Message parsing, text decoding, voice block layout, control bits, call handling, individual calls, transmission, typed commands, resampler, settings backups |
+| `cargo test` | Message parsing, voice block layout, control bits, call handling, individual calls, transmission, typed commands, resampler, settings backups |
 | `python -I tests\call_test.py <shackline.exe> <reference folder>` | 60 checks of individual calls, with the stand-in server as the other station |
 | `cargo test -p shackline-codec -- --ignored identical` | Coder and decoder identical to ETSI's programs, run together and after reset (needs `SHACKLINE_TEST_PCM`, `_SER`, `_OUT`) |
 | `python -I tests\talk_test.py <shackline.exe> <reference folder>` | 18 checks of push-to-talk against the stand-in server acting as parrot |
-| `python -I tests\mock_server.py <shackline.exe>` | 28 checks: login, with and without an ESSID, reconnect, silence, text, certificate rejection |
+| `python -I tests\mock_server.py <shackline.exe>` | 27 checks: login, with and without an ESSID, reconnect, silence, a text left unanswered, certificate rejection |
 | `python -I tests\voice_test.py <shackline.exe> <sdecoder.exe> <speech.ser>` | Recordings identical, sample for sample, to ETSI's unmodified decoder |
-| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 133 checks of the app's C interface against the stand-in server |
+| `python -I tests\engine_test.py <shackline_engine.dll> <reference folder>` | 126 checks of the app's C interface against the stand-in server |
 | `python -I tests\update_test.py <shackline_engine.dll> <shackline_sign.exe> <shackline_update.exe>` | 16 checks of updating, against a stand-in site with a test key and a made-up program folder |
 | `python -I tests\cast_test.py <shackline_engine.dll> <reference folder>` | 29 checks of casting, against a stand-in Cast device and radio server |
 | `python -I tests\setup_test.py <shackline_engine.dll> <folder with both archives>` | 7 checks of voice set-up, into a folder with a space and a non-English letter |
@@ -324,28 +319,27 @@ The voice test needs the reference programs and encoded speech made by `codec-te
 
 The Flutter interface calls the engine DLL through `tx_load`, `tx_start`, `tx_command`, `tx_poll`, `tx_stop`, `tx_forget`, `tx_prefer`, `tx_directory`, `tx_recordings`, `tx_voice`, `tx_update`, `tx_cast`, `tx_backup` and `tx_free`. Requests and replies are JSON. It asks for the state and new messages ten times a second. It uses no Flutter plugins.
 
-- Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `text` (`ref`, `to`, `group`, `text`), `query` (`ids`: 1 to 50 stations, asks the server whether they are on), and `mute` (`on`), which works connected or not.
-- `tx_poll` also returns `texts`: `received` (`from`, `to`, `group`, `text`), `sent`, `delivered`, `failed` (`ref`, `why`); and `presence`: the server's answers since the last poll, each `id`, `on`, `call` (or null).
+- Commands: `press`, `release`, `talk` (mute in full duplex), `call`, `answer`, `hangup`, `group`, `query` (`ids`: 1 to 50 stations, asks the server whether they are on), and `mute` (`on`), which works connected or not.
+- `tx_poll` also returns `presence`: the server's answers since the last poll, each `id`, `on`, `call` (or null).
 - `tx_update`: `{"cmd": "status" | "check" | "auto" (on) | "download" | "restart"}` gives `version`, `busy` (`checking`, `downloading`), `problem`, `newer` (`version`, `page`), `checked`, `ready`, `installable`, `auto`. After `restart` succeeds the interface must end the program.
 - `tx_cast`: `{"cmd": "status" | "search" | "start" (address, port, name) | "stop" | "here" (on)}` gives `searching`, `devices` (`name`, `model`, `address`, `port`), `state` (`off`, `connecting`, `casting`), `device`, `here`, `problem`.
 - `tx_backup`: `{"cmd": "status" | "auto" (on) | "folder" (path; empty for the usual one) | "browse" (what: `folder` or `file`) | "now" | "look" (path) | "restore" (path)}` gives `folder`, `usual`, `auto`, `choosing`, `chosen` (`what`, `path`; told once), `problem`, `backups`; `now` adds `written`, `look` adds `found` (with `forgets`, `deletes`, `keeps`), `restore` adds `before` and closes any connection. `tx_load` gives `auto_backup` and `backup_folder`.
 - `tx_voice`: `{"cmd": "status" | "setup"}` gives `ready`, `busy` (`compiler`, `source`, `building`, `checking`), `problem`, `folder`.
 - `tx_start` takes `id`, `essid` (0 for none), `password`, `groups`, `talk` and `remember`; `tx_load` gives them back as saved.
-- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `messages`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`), `timeout` (seconds, held to 5 to 180), `scan` (applied at once; `tx_load` gives it back as `no_scan`), `mic_volume` (percent, held to 0 to 300), `mic_rumble`, `mic_gate`, `mic_level` (booleans; all applied at once; see section 6), `volume` (percent, held to 0 to 200, applied at once to what is played on this computer; `tx_load` gives it as `volume`, absent for the usual 100).
+- `tx_prefer` changes only what is given: `latch`, `callsign` (up to 12 letters, digits, `/` or `-`; stored in capitals, never sent), `hide_menu`, `record`, `recordings` (the limit; applied at once), `theme` (a theme's name, or `system`; kept as empty for `system`), `timeout` (seconds, held to 5 to 180), `scan` (applied at once; `tx_load` gives it back as `no_scan`), `mic_volume` (percent, held to 0 to 300), `mic_rumble`, `mic_gate`, `mic_level` (booleans; all applied at once; see section 6), `volume` (percent, held to 0 to 200, applied at once to what is played on this computer; `tx_load` gives it as `volume`, absent for the usual 100).
 - `tx_recordings`: `{"cmd": "list" | "status" | "play" (id) | "stop" | "delete" (ids) | "clear" | "combine" (ids, title) | "reveal" (id)}`. Replies give `revision`, `playing` (`id`, `at`, `of`) and `problem`; `list` adds `clips`, `on`, `most`, `folder`. `tx_poll` also gives `recordings`, the revision. Showing a file is only tried on Windows.
 - `tx_directory` works the callsign list and the talkgroup list, connected or not: `{"cmd": "status" | "update" | "import" (path) | "auto" (on) | "lookup" (ids) | "find" (text) | "names" (ids) | "findgroup" (text) | "updategroups"}`. Status gives `count`, `updated`, `busy`, `problem`, `revision`, `auto`, and `groups` of the same (without `auto`); names and findgroup give `groups` of `id`, `name`; lookup and find give `stations` of `id`, `call`, `name`, `place`.
 
 ### Screens
 
 - Look (chosen 4 December 2026): a light operator console, Segoe UI and Consolas, with Shackline's own mark (a roof over three bars) in the bar and as the program icon (`tools/make-icon.py`). The earlier icon was Flutter's default logo.
-- Top bar: menu button, mark and name, callsign and DMR ID, connection state, replay button (section 7c), message button with a count of unread messages.
+- Top bar: menu button, mark and name, callsign and DMR ID, connection state, replay button (section 7c).
 - Left menu (hideable; remembered): talkgroups, add, call a station; at its foot **TetraX dashboard** (opens `https://tetra.freestar.network` in the computer's browser), **Settings** and **Disconnect**. Below 820 pixels wide it opens over the screen. Leaving a talkgroup asks first, because it restarts the connection.
-- Middle: a banner for who is speaking or the state of a call, "Last heard" with the engine's log behind a second tab, and the talk bar (dark when ready, red only on air). Every callsign box (login, Settings, the call box and the message To field) turns what is typed into capitals as it goes (a formatter; the keyboard hint alone does nothing on Windows). Clicking a station puts its ID in the call box; the speech-bubble button on a row starts a message to it.
-- Right: message panel (hideable; remembered). Send to a station or talkgroup, reply, delivery state. It shares the width when the middle keeps at least 460 pixels, otherwise it covers the screen. Messages are kept only while the program runs.
+- Middle: a banner for who is speaking or the state of a call, "Last heard" with the engine's log behind a second tab, and the talk bar (dark when ready, red only on air). Every callsign box (login, Settings and the call box) turns what is typed into capitals as it goes (a formatter; the keyboard hint alone does nothing on Windows). Clicking a station puts its ID in the call box.
 - Settings screen: **Support Shackline** (first: a short description and Buy Me a Coffee's own button, which opens the author's page in the computer's browser; the image is theirs, not under the GPL), **Login** (ID, network, talkgroups, password, callsign, change login details, forget password), **Talk button** (a "Hold to talk" switch, with what on and off mean), **Backup and restore** (section 7e), **Recordings** (save on or off, how many to keep, space used, folder, open), **Callsigns** (list size and date, update, automatic updating, import), **About**. An incoming call closes it.
 - On startup the app connects by itself when the ID is saved and the password is remembered; otherwise, or if the login is refused, it shows the login screen. Connecting transmits nothing.
 
-- Where the list knows an ID, the callsign is shown in its place (receiving banner, call titles, last heard, messages, talk button), with name and ID beneath. Stations can be called or written to by callsign; where a callsign has several IDs the user picks one. With no callsign typed, the user's own is taken from the list.
+- Where the list knows an ID, the callsign is shown in its place (receiving banner, call titles, last heard, talk button), with name and ID beneath. Stations can be called by callsign; where a callsign has several IDs the user picks one. With no callsign typed, the user's own is taken from the list.
 
 ### Behaviour
 

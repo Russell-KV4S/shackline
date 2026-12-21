@@ -57,34 +57,6 @@ class Over {
   DateTime? end;
 }
 
-enum TextState { received, sending, sent, delivered, failed }
-
-/// A text message, in or out.
-class TextMessage {
-  TextMessage({required this.time, required this.other, required this.group, required this.text, required this.state, this.ref = 0, this.to = 0});
-
-  final DateTime time;
-
-  /// For a message received, who sent it; for one of ours, where it went.
-  final int other;
-
-  /// The talkgroup it was received on, if not sent to us alone.
-  final int to;
-
-  /// [other] (ours) or [to] (received) is a talkgroup.
-  final bool group;
-
-  /// Absent if it is in a form we cannot read.
-  final String? text;
-  final int ref;
-  TextState state;
-
-  /// Why it was not delivered.
-  String? why;
-
-  bool get mine => state != TextState.received;
-}
-
 /// What the callsign list says about an ID.
 class Person {
   const Person(this.id, this.call, this.name, this.place);
@@ -384,7 +356,6 @@ class Session extends ChangeNotifier {
       latch = saved['latch'] == true;
       callsign = saved['callsign'] as String? ?? '';
       menuOpen = saved['hide_menu'] != true;
-      messagesOpen = saved['messages'] == true;
       final seconds = saved['timeout'] as int? ?? 0;
       timeout = seconds > 0 ? seconds : 60;
       scan = saved['no_scan'] != true;
@@ -440,18 +411,13 @@ class Session extends ChangeNotifier {
   static const _ringEvery = Duration(seconds: 3);
   static const _logLength = 500;
   static const _historyLength = 200;
-  static const _textLength = 200;
-  /// Longest text message, as the engine counts it.
-  static const longestText = 160;
   /// Polls to wait for a latched press to put us on the air.
   static const _patience = 10;
 
-  /// How often a station is asked about, how long an answer is believed, and how
-  /// many stations are offered in the message panel.
+  /// How often a station is asked about, and how long an answer is believed.
   static const presenceEvery = Duration(seconds: 60);
   static const _presenceKept = Duration(minutes: 3);
   static const _askedMost = 50;
-  static const recentMost = 8;
 
   final Backend backend;
   final DateTime Function() clock;
@@ -498,16 +464,8 @@ class Session extends ChangeNotifier {
   /// the rest, so that only a change of theme redraws the whole app.
   final theme = ValueNotifier('system');
 
-  /// The side menu and the message panel, as the user left them.
+  /// The side menu, as the user left it.
   bool menuOpen = true;
-  bool messagesOpen = false;
-
-  /// Oldest first. Kept while the program runs, for one DMR ID.
-  final List<TextMessage> texts = [];
-
-  /// Messages that arrived while their panel was closed.
-  int unread = 0;
-  int _nextRef = 1;
 
   // The callsign list.
   Listing listing = const Listing();
@@ -721,23 +679,6 @@ class Session extends ChangeNotifier {
     _send({'cmd': 'query', 'ids': due});
   }
 
-  /// Stations worked or heard, newest first: who sent or was sent a message, who
-  /// was heard, who was called. Not talkgroups, and not this station.
-  List<int> get recentStations {
-    final seen = <(DateTime, int)>[
-      for (final m in texts)
-        if (!(m.mine && m.group)) (m.time, m.other),
-      for (final o in history)
-        if (!o.mine) (o.start, o.source) else if (o.private) (o.start, o.group),
-    ]..sort((a, b) => b.$1.compareTo(a.$1));
-    final out = <int>[];
-    for (final (_, i) in seen) {
-      if (i > 0 && i != id && !out.contains(i)) out.add(i);
-      if (out.length == recentMost) break;
-    }
-    return out;
-  }
-
   /// The user's own callsign: as typed, or else as listed for the ID.
   String get shownCallsign => callsign.isNotEmpty ? callsign : who(id)?.call ?? '';
 
@@ -852,10 +793,8 @@ class Session extends ChangeNotifier {
     }
     if (id != this.id) {
       history.clear();
-      texts.clear();
       presence.clear();
       _asked.clear();
-      unread = 0;
       hasPassword = false;
     }
     _password = secret;
@@ -963,10 +902,8 @@ class Session extends ChangeNotifier {
     _read();
     if (id != before) {
       history.clear();
-      texts.clear();
       presence.clear();
       _asked.clear();
-      unread = 0;
     }
     restores++;
     refreshRecordings();
@@ -1163,60 +1100,9 @@ class Session extends ChangeNotifier {
     _prefer({'hide_menu': !value});
   }
 
-  void setMessagesOpen(bool value) {
-    messagesOpen = value;
-    if (value) unread = 0;
-    _prefer({'messages': value});
-  }
-
   void _prefer(Json change) {
     _guard(() => backend.prefer(change));
     notifyListeners();
-  }
-
-  /// Sends a text message to a station, or to a talkgroup.
-  void sendText(int to, String text, {required bool group}) {
-    if (!online || text.trim().isEmpty) return;
-    final message = TextMessage(time: clock(), other: to, group: group, text: text.trim(), state: TextState.sending, ref: _nextRef++);
-    _keep(message);
-    if (_guard(() => backend.command({'cmd': 'text', 'ref': message.ref, 'to': to, 'group': group, 'text': message.text})) == null) {
-      message.state = TextState.failed;
-      message.why = error;
-    }
-    notifyListeners();
-  }
-
-  void _keep(TextMessage message) {
-    texts.add(message);
-    if (texts.length > _textLength) texts.removeAt(0);
-  }
-
-  /// Takes in what the engine says about text messages.
-  void _hear(List<Json> notes) {
-    for (final n in notes) {
-      if (n['kind'] == 'received') {
-        final group = n['group'] == true;
-        _keep(TextMessage(time: clock(), other: n['from'] as int, to: group ? n['to'] as int : 0, group: group, text: n['text'] as String?, state: TextState.received));
-        if (!messagesOpen) {
-          unread++;
-          SystemSound.play(SystemSoundType.alert);
-        }
-        continue;
-      }
-      final message = texts.where((m) => m.mine && m.ref == n['ref']).firstOrNull;
-      if (message == null) continue;
-      switch (n['kind']) {
-        case 'sent':
-          // A report can overtake this.
-          if (message.state == TextState.sending) message.state = TextState.sent;
-        case 'delivered':
-          message.state = TextState.delivered;
-          message.why = null;
-        case 'failed':
-          message.state = TextState.failed;
-          message.why = n['why'] as String?;
-      }
-    }
   }
 
   /// The talk button or space bar going down.
@@ -1310,8 +1196,6 @@ class Session extends ChangeNotifier {
     if (log.length > _logLength) log.removeRange(0, log.length - _logLength);
     final saved = s['recordings'] as int?;
     if (saved != null && saved != _recordingsRevision) refreshRecordings();
-    final notes = [for (final n in s['texts'] as List? ?? const []) n as Json];
-    _hear(notes);
     final answers = [for (final p in s['presence'] as List? ?? const []) p as Json];
     for (final p in answers) {
       presence[p['id'] as int] = Presence(p['on'] == true, p['call'] as String?, clock());
@@ -1339,9 +1223,7 @@ class Session extends ChangeNotifier {
       _closed();
     }
     final after = (transmitting, left, muted, talkGroup, heard?.source, heard?.group, heard?.private, call.phase, call.peer, call.duplex, call.theirs, open, rxLevel, txLevel);
-    // While the message panel is open, keep what it offers up to date.
-    if (online && messagesOpen) ask(recentStations);
-    if (lines.isNotEmpty || notes.isNotEmpty || answers.isNotEmpty || before != after || online != wasOnline) notifyListeners();
+    if (lines.isNotEmpty || answers.isNotEmpty || before != after || online != wasOnline) notifyListeners();
   }
 
   /// A latch must not outlast its transmission, or a later press would only

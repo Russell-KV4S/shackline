@@ -6,7 +6,6 @@ use std::time::{Duration, Instant, SystemTime};
 use shackline_core::call::{Calls, Notice, View};
 use shackline_core::client::Event;
 use shackline_core::proto::{self, CallId};
-use shackline_core::text::{self, Texts};
 use shackline_core::transmit::{Sent, Transmitter};
 use shackline_core::voice::{Output, Receiver};
 
@@ -99,8 +98,6 @@ pub enum Command {
     Release,
     /// Where the talk button transmits when not in an individual call.
     SelectGroup(u32),
-    /// Send a text message. `id` is the interface's own name for it.
-    Text { id: u32, to: u32, group: bool, text: String },
     /// The transmit time-out, from the next transmission on.
     Limit(Duration),
     /// Whether to listen to every joined group, or only the one chosen to transmit on.
@@ -365,17 +362,11 @@ pub struct Station {
     pub dial: Option<(u32, bool)>,
     /// What the user asks for; absent when nothing may be transmitted.
     pub keys: Option<mpsc::Receiver<Command>>,
-    pub texts: Texts,
     /// Listen to every joined group. Otherwise only to the one chosen to transmit on.
     pub scan: bool,
-    /// News of text messages, for an interface to take.
-    pub notes: Vec<text::Note>,
     /// What the server said about stations we asked about, for an interface to take.
     pub profiles: Vec<Profile>,
 }
-
-/// Most notes kept for a program that never takes them.
-const NOTES: usize = 200;
 
 impl Station {
     pub fn status(&self, now: Instant) -> Status {
@@ -406,7 +397,6 @@ impl Station {
                 for c in queued {
                     match c {
                         Command::SelectGroup(_) | Command::Limit(_) | Command::Scan(_) => self.command(c, now, out),
-                        Command::Text { id, .. } => self.note(text::Note::Failed { id, why: "not connected".into() }),
                         Command::Press | Command::Release | Command::Talk | Command::Call { .. } | Command::Answer | Command::HangUp | Command::Query(_) | Command::Unknown => {}
                     }
                 }
@@ -431,9 +421,6 @@ impl Station {
                     if let Some(c) = &mut self.calls {
                         c.set_talking(false);
                     }
-                }
-                if let Some(n) = self.texts.message(message, uuid::Uuid::new_v4().into_bytes(), out) {
-                    self.note(n);
                 }
                 if let proto::Message::Service { kind: proto::SERVICE_PROFILES, json } = message {
                     self.profiles.extend(presence::profiles(json));
@@ -563,14 +550,6 @@ impl Station {
                     self.notice(n, now);
                 }
             }
-            Command::Text { id, to, group, text } => {
-                let n = self.texts.send(id, to, group, &text, uuid::Uuid::new_v4().into_bytes(), out);
-                match &n {
-                    text::Note::Failed { why, .. } => say(format!("message not sent: {why}")),
-                    _ => say(format!("text message sent to {to}")),
-                }
-                self.note(n);
-            }
             Command::Limit(limit) => {
                 if let Some(t) = &mut self.talk {
                     t.transmitter.set_limit(limit);
@@ -598,13 +577,6 @@ impl Station {
         let only = if self.scan { None } else { Some(self.talk.as_ref().and_then(|t| t.group).unwrap_or(0)) };
         let Station { receiver, sinks, .. } = self;
         receiver.listen_only(only, now, &mut |o| sinks.take(o));
-    }
-
-    fn note(&mut self, note: text::Note) {
-        if self.notes.len() >= NOTES {
-            self.notes.remove(0);
-        }
-        self.notes.push(note);
     }
 
     fn call(&mut self, peer: u32, duplex: bool, now: Instant, out: &mut Vec<Vec<u8>>) {
@@ -770,7 +742,6 @@ mod tests {
         tx.send(Command::Limit(Duration::from_secs(90))).unwrap();
         tx.send(Command::Scan(false)).unwrap();
         tx.send(Command::Press).unwrap();
-        tx.send(Command::Text { id: 42, to: 1234567, group: false, text: "hi".into() }).unwrap();
 
         let mut station = Station {
             receiver: Receiver::new(Box::new(Noop)),
@@ -779,9 +750,7 @@ mod tests {
             calls: None,
             dial: None,
             keys: Some(rx),
-            texts: Texts::new(1111111),
             scan: true,
-            notes: Vec::new(),
             profiles: Vec::new(),
         };
         let mut out = Vec::new();
@@ -790,7 +759,5 @@ mod tests {
         assert!(!station.scan);
         assert!(!station.talk.as_ref().unwrap().transmitter.active());
         assert!(out.is_empty());
-        assert_eq!(station.notes.len(), 1);
-        assert!(matches!(&station.notes[0], text::Note::Failed { id: 42, .. }));
     }
 }

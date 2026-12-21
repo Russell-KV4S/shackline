@@ -8,7 +8,6 @@ use std::sync::{Mutex, MutexGuard};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use shackline_core::call::Phase;
-use shackline_core::text::Note;
 
 use crate::engine::{Engine, Link, NO_VOICE, Options, Snapshot};
 use crate::station::Command;
@@ -138,8 +137,6 @@ enum Request {
     Group { id: u32 },
     /// Whether received audio is muted. Works connected or not, and sends nothing.
     Mute { on: bool },
-    /// A text message to a station, or with `group` to a talkgroup.
-    Text { r#ref: u32, to: u32, #[serde(default)] group: bool, text: String },
     /// Ask the server whether these stations are on. The answers come with the poll.
     Query { ids: Vec<u32> },
 }
@@ -169,7 +166,6 @@ fn command(request: &str) -> Result<Value, String> {
             audio::set_muted(on);
             return Ok(json!({ "ok": true }));
         }
-        Request::Text { r#ref, to, group, text } => Command::Text { id: r#ref, to: number(to)?, group, text },
         Request::Query { ids } => {
             if ids.is_empty() || ids.len() > presence::MOST {
                 return Err(format!("ask about 1 to {} stations at a time", presence::MOST));
@@ -187,7 +183,6 @@ struct Preferences {
     latch: Option<bool>,
     callsign: Option<String>,
     hide_menu: Option<bool>,
-    messages: Option<bool>,
     /// Whether to save what is heard and sent.
     record: Option<bool>,
     /// Most recordings kept.
@@ -235,9 +230,6 @@ fn prefer(request: &str) -> Result<Value, String> {
     }
     if let Some(hide) = p.hide_menu {
         settings.hide_menu = hide;
-    }
-    if let Some(open) = p.messages {
-        settings.messages = open;
     }
     if let Some(record) = p.record {
         settings.no_recordings = !record;
@@ -724,15 +716,6 @@ fn phase(p: Phase) -> &'static str {
     }
 }
 
-fn note(n: &Note) -> Value {
-    match n {
-        Note::Received { from, to, group, text } => json!({ "kind": "received", "from": from, "to": to, "group": group, "text": text }),
-        Note::Sent { id } => json!({ "kind": "sent", "ref": id }),
-        Note::Delivered { id } => json!({ "kind": "delivered", "ref": id }),
-        Note::Failed { id, why } => json!({ "kind": "failed", "ref": id, "why": why }),
-    }
-}
-
 fn describe(s: Snapshot) -> Value {
     let status = s.status;
     json!({
@@ -740,7 +723,6 @@ fn describe(s: Snapshot) -> Value {
         "link": match s.link { Link::Connecting => "connecting", Link::Online => "online", Link::Stopped => "stopped" },
         "error": s.error,
         "log": s.log,
-        "texts": s.texts.iter().map(note).collect::<Vec<_>>(),
         "presence": s.profiles.iter().map(|p| json!({ "id": p.id, "on": p.on, "call": p.call })).collect::<Vec<_>>(),
         "recordings": library::revision(),
         "talk_group": status.talk_group,
@@ -869,7 +851,7 @@ pub unsafe extern "C" fn tx_backup(request: *const c_char) -> *mut c_char {
     reply(move || backups(request?))
 }
 
-/// The state of the connection, and new messages.
+/// The state of the connection, and what is new.
 #[unsafe(no_mangle)]
 pub extern "C" fn tx_poll() -> *mut c_char {
     reply(|| Ok(describe(engine().as_ref().map(Engine::poll).unwrap_or(Snapshot { link: Link::Stopped, ..Snapshot::default() }))))

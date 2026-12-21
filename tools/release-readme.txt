@@ -16,6 +16,8 @@ To start
   3. Enter your DMR ID, the TetraX password and a talkgroup (9990 is the parrot).
      Leave ESSID empty unless you want to try it: if the login is refused, clear it.
      Test on the parrot before talking elsewhere.
+     Shackline has no text messaging. If FreeSTAR texts you a personal password
+     on first login, read it with another client or radio.
 
 Updates
   Shackline looks on GitHub for a newer release when it starts, and says if there

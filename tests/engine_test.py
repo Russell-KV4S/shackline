@@ -85,7 +85,6 @@ class Engine:
         self.dll.tx_free.argtypes = [ctypes.c_void_p]
         self.dll.tx_start.argtypes = self.dll.tx_command.argtypes = self.dll.tx_prefer.argtypes = self.dll.tx_recordings.argtypes = self.dll.tx_backup.argtypes = [ctypes.c_char_p]
         self.log = []
-        self.texts = []
         self.last = {}
 
     def call(self, name, request=None):
@@ -101,7 +100,6 @@ class Engine:
     def poll(self):
         self.last = self.call("tx_poll")
         self.log += self.last["log"]
-        self.texts += self.last.get("texts", [])
         return self.last
 
     def wait(self, test, timeout=20):
@@ -241,33 +239,15 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     check("refuses what is not a callsign", "error" in e.call("tx_prefer", {"callsign": "not a call!"}))
     e.call("tx_prefer", {"latch": True, "hide_menu": True})
     kept = e.call("tx_load")
-    check("changes only the preference given", (kept["callsign"], kept["latch"], kept["hide_menu"], kept["messages"], kept["id"]) == ("N0CALL", True, True, False, US))
+    check("changes only the preference given", (kept["callsign"], kept["latch"], kept["hide_menu"], kept["id"]) == ("N0CALL", True, True, US))
 
-    e.command("text", ref=1, to=THEM, text="Good signal")
-    header, body = next_message(), next_message()
-    sent_id = header[2:18]
-    check("announces a text message", header == msg(11, sent_id, struct.pack("<II", US, THEM) + bytes(32)))
-    data = body[20:]
-    check("sends its text", body[:2] == b"\xf2\x01" and body[2:18] == sent_id and struct.unpack("<H", body[18:20])[0] == len(data) * 8
-          and data[:2] == b"\x82\x04" and data[3:] == b"\x01Good signal")
-    check("says it was sent", e.wait(lambda _: {"kind": "sent", "ref": 1} in e.texts))
-    report = bytes([6]) * 16
-    send(msg(11, report, struct.pack("<II", THEM, US) + bytes(32)))
-    send(bytes([0xF2, 1]) + report + struct.pack("<H", 32) + bytes([0x82, 0x10, 0, data[2]]))
-    check("says it was delivered", e.wait(lambda _: {"kind": "delivered", "ref": 1} in e.texts))
-    check("acknowledges the report", next_message()[:2] == b"\xf2\x02")
+    check("has no command for text messages", "error" in e.command("text", ref=1, to=THEM, text="Good signal") and quiet())
     incoming = bytes([4]) * 16
     send(msg(11, incoming, struct.pack("<II", THEM, US) + bytes(32)))
     send(bytes([0xF2, 1]) + incoming + struct.pack("<H", 56) + b"\x82\x04\x09\x01Yes")
-    receipt, back, told = next_message(), next_message(), next_message()
-    check("acknowledges a text to the server", receipt[:2] == b"\xf2\x02" and receipt[2:18] == incoming)
-    check("tells the sender it arrived", back[18:26] == struct.pack("<II", US, THEM) and told[20:] == bytes([0x82, 0x10, 0, 9]))
-    check("hands the text to the app", e.wait(lambda _: {"kind": "received", "from": THEM, "to": US, "group": False, "text": "Yes"} in e.texts))
-    e.command("text", ref=2, to=91, group=True, text="CQ")
-    header, body = next_message(), next_message()
-    check("sends to a talkgroup without asking for a report", header[22:26] == struct.pack("<I", 91) and body[20:22] == b"\x82\x00")
-    e.command("text", ref=3, to=THEM, text="x" * 200)
-    check("refuses a message too long", e.wait(lambda _: any(t["kind"] == "failed" and t["ref"] == 3 for t in e.texts)) and quiet())
+    check("sends nothing back for a text", quiet())
+    e.poll()
+    check("and neither shows nor logs it", "texts" not in e.last and not any("Yes" in line or "TEXT" in line or "text message" in line or "unrecognised" in line for line in e.log))
 
     presence = []
     e.command("query", ids=[THEM, 3333333, THEM])

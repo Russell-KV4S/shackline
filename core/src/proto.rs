@@ -21,7 +21,6 @@ pub const CONNECT_CONFIRM: u8 = 9;
 pub const RELEASE: u8 = 10;
 pub const SIMPLEX_GRANTED: u8 = 12;
 pub const SIMPLEX_IDLE: u8 = 13;
-pub const SHORT_TRANSFER: u8 = 11;
 
 /// Transmission grant values (EN 300 392-2).
 pub const GRANTED: u8 = 0;
@@ -212,33 +211,6 @@ pub fn traffic(call: &CallId, block: &[u8]) -> Vec<u8> {
     m.extend(call);
     m.extend((block.len() as u16 * 8).to_le_bytes());
     m.extend(block);
-    m
-}
-
-/// Announces a text message from `source` to a station or talkgroup.
-pub fn short_transfer(call: &CallId, source: u32, destination: u32) -> Vec<u8> {
-    let mut m = call_signal(call, SHORT_TRANSFER);
-    m.extend(source.to_le_bytes());
-    m.extend(destination.to_le_bytes());
-    m.extend([0; 32]); // external number: not used
-    m
-}
-
-/// The text message itself, under the identifier just announced.
-pub fn sds_frame(call: &CallId, data: &[u8]) -> Vec<u8> {
-    let mut m = vec![CLASS_FRAME, FRAME_SDS];
-    m.extend(call);
-    m.extend((data.len() as u16 * 8).to_le_bytes());
-    m.extend(data);
-    m
-}
-
-/// Tells the server that a text message arrived (status 0 = success).
-pub fn sds_report(call: &CallId, status: u8) -> Vec<u8> {
-    let mut m = vec![CLASS_FRAME, FRAME_SDS_REPORT];
-    m.extend(call);
-    m.extend(8u16.to_le_bytes());
-    m.push(status);
     m
 }
 

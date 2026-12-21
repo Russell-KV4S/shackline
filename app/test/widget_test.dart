@@ -174,8 +174,6 @@ class FakeBackend implements Backend {
   }
 
   final sent = <Json>[];
-  List<Json> notes = [];
-
   /// The server's answers about stations, given with the next poll.
   List<Json> presence = [];
 
@@ -188,12 +186,9 @@ class FakeBackend implements Backend {
 
   @override
   Json poll() {
-    final news = notes;
-    notes = [];
     final answers = presence;
     presence = [];
     return {
-        'texts': news,
         'presence': answers,
         'running': running,
         'link': running ? 'online' : 'stopped',
@@ -927,10 +922,6 @@ void main() {
     final (_, connectedSession) = await connected(tester);
     await tester.enterText(find.byKey(const Key('number')), 'kn4vup');
     expect(shown('number'), 'KN4VUP');
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pump(tick);
-    await tester.enterText(find.byKey(const Key('text-to')), 'kn4vup');
-    expect(shown('text-to'), 'KN4VUP');
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('settings-callsign')), 'm0abc');
@@ -991,27 +982,7 @@ void main() {
     session.shutDown();
   });
 
-  testWidgets('messages to a talkgroup can name it too', (tester) async {
-    final (_, session) = await connected(tester, groups: [worldwide, tac, chat, parrot]);
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pump(tick);
-    await tester.tap(find.text('Talkgroup'));
-    await tester.pump(tick);
-    await tester.enterText(find.byKey(const Key('text')), 'hello');
-    bool ready() => tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Send message')).onPressed != null;
-    await tester.enterText(find.byKey(const Key('text-to')), 'nonsense');
-    await tester.pump();
-    expect(ready(), isFalse);
-    await tester.enterText(find.byKey(const Key('text-to')), 'tac');
-    await tester.pump();
-    expect(ready(), isTrue, reason: 'one talkgroup fits');
-    await tester.enterText(find.byKey(const Key('text-to')), 'world');
-    await tester.pump();
-    expect(ready(), isFalse, reason: 'two fit');
-    session.shutDown();
-  });
-
-  testWidgets('the menu and the messages can be hidden and shown', (tester) async {
+  testWidgets('the menu can be hidden and shown, and there is no messaging', (tester) async {
     final (backend, session) = await connected(tester);
     expect(find.text('Talkgroups'), findsOneWidget);
     await tester.tap(find.byTooltip('Hide menu'));
@@ -1021,94 +992,7 @@ void main() {
     await tester.tap(find.byTooltip('Show menu'));
     await tester.pump(tick);
     expect(find.text('Talkgroups'), findsOneWidget);
-    expect(find.byKey(const Key('text')), findsNothing);
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pump(tick);
-    expect(find.byKey(const Key('text')), findsOneWidget);
-    expect(backend.preferred.last, {'messages': true});
-    await tester.tap(find.byTooltip('Close messages'));
-    await tester.pump(tick);
-    expect(find.byKey(const Key('text')), findsNothing);
-    session.shutDown();
-  });
-
-  testWidgets('sends a message and follows its delivery', (tester) async {
-    final (backend, session) = await connected(tester);
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pump(tick);
-    await tester.enterText(find.byKey(const Key('text-to')), '2222222');
-    await tester.enterText(find.byKey(const Key('text')), 'Good signal');
-    await tester.pump();
-    // Typing a space is not talking.
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
-    expect(backend.commands, isEmpty);
-    await tester.tap(find.text('Send message'));
-    await tester.pump(tick);
-    expect(backend.sent.where((r) => r['cmd'] != 'query').single, {'cmd': 'text', 'ref': 1, 'to': 2222222, 'group': false, 'text': 'Good signal'});
-    expect(find.text('Sending'), findsOneWidget);
-    backend.notes = [
-      {'kind': 'sent', 'ref': 1}
-    ];
-    await tester.pump(tick);
-    expect(find.text('Sent'), findsOneWidget);
-    backend.notes = [
-      {'kind': 'delivered', 'ref': 1}
-    ];
-    await tester.pump(tick);
-    expect(find.text('Delivered'), findsOneWidget);
-    session.shutDown();
-  });
-
-  testWidgets('counts messages that arrive unseen, and replies to them', (tester) async {
-    final (backend, session) = await connected(tester);
-    backend.notes = [
-      {'kind': 'received', 'from': 3333333, 'to': 91, 'group': true, 'text': 'CQ CQ'}
-    ];
-    await tester.pump(tick);
-    expect(session.unread, 1);
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pump(tick);
-    expect(session.unread, 0);
-    expect(find.text('CQ CQ'), findsOneWidget);
-    await tester.tap(find.text('Reply'));
-    await tester.pump();
-    expect(tester.widget<TextField>(find.byKey(const Key('text-to'))).controller!.text, '91');
-    expect(backend.commands.where((c) => c != 'query'), isEmpty);
-    session.shutDown();
-  });
-
-  testWidgets('offers recent stations to write to, marked on or not', (tester) async {
-    final (backend, session) = await connected(tester);
-    backend.notes = [
-      {'kind': 'received', 'from': 3333333, 'to': 1234567, 'group': false, 'text': 'Hello'},
-      {'kind': 'received', 'from': 4444444, 'to': 91, 'group': true, 'text': 'CQ'},
-    ];
-    await tester.pump(tick);
-    // Nothing is asked while the panel is closed.
-    expect(backend.commands, isEmpty);
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pump(tick);
-    expect((backend.sent.where((r) => r['cmd'] == 'query').single['ids'] as List).toSet(), {4444444, 3333333});
-    expect(find.byKey(const Key('recent-4444444')), findsOneWidget);
-    expect(find.byKey(const Key('recent-3333333')), findsOneWidget);
-    expect(find.byTooltip('On now'), findsNothing);
-    backend.presence = [
-      {'id': 3333333, 'on': true, 'call': 'M0ABC'},
-      {'id': 4444444, 'on': false, 'call': null},
-    ];
-    await tester.pump(tick);
-    expect(find.byTooltip('On now'), findsOneWidget);
-    expect(find.byTooltip('Not on now'), findsOneWidget);
-    // The server's callsign stands in where there is no list.
-    expect(find.descendant(of: find.byKey(const Key('recent-3333333')), matching: find.text('M0ABC')), findsOneWidget);
-    // Asked about again only after a minute.
-    await tester.pump(tick);
-    await tester.pump(tick);
-    expect(backend.commands.where((c) => c == 'query').length, 1);
-    await tester.tap(find.byKey(const Key('recent-3333333')));
-    await tester.pump();
-    expect(tester.widget<TextField>(find.byKey(const Key('text-to'))).controller!.text, '3333333');
-    expect(find.byKey(const Key('recent-stations')), findsNothing);
+    expect(find.byTooltip('Show messages'), findsNothing);
     session.shutDown();
   });
 
@@ -1134,8 +1018,6 @@ void main() {
     await tester.pump(tick);
     expect(find.text('Talkgroups'), findsNothing);
     expect(find.text('Hold to talk on TG 91'), findsOneWidget);
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pump(tick);
     expect(tester.takeException(), isNull);
     session.shutDown();
   });
@@ -1156,7 +1038,6 @@ void main() {
     expect(find.text('M0ABC'), findsNWidgets(2));
     expect(find.text('Sam Sample · 2222222 · Town, England'), findsOneWidget);
     expect(find.text('Sam Sample · 2222222'), findsOneWidget);
-    expect(find.byTooltip('Message M0ABC'), findsOneWidget);
     backend.heard = {'group': 91, 'source': 4444444, 'private': false};
     await tester.pump(tick);
     // Not listed: the number stands.
@@ -1184,6 +1065,13 @@ void main() {
     // Only asked whether the two are on.
     expect(backend.sent.single['cmd'], 'query');
     expect((backend.sent.single['ids'] as List).toSet(), {3333333, 3333334});
+    backend.presence = [
+      {'id': 3333333, 'on': true, 'call': 'G0XYZ'},
+      {'id': 3333334, 'on': false, 'call': null},
+    ];
+    await tester.pump(tick);
+    expect(find.byTooltip('On now'), findsOneWidget);
+    expect(find.byTooltip('Not on now'), findsOneWidget);
     backend.sent.clear();
     await tester.tap(find.text('G0XYZ  3333334'));
     await tester.pump(tick);
@@ -1441,22 +1329,6 @@ void main() {
     for (final bad in ['', 'file:///C:/Windows/win.ini', 'ms-settings:about', r'\\host\share', 'https://']) {
       expect(() => Session.checkWebUrl(bad), throwsArgumentError, reason: bad);
     }
-  });
-
-  testWidgets('MessagePanel fits 800x600 with 8 recent stations', (tester) async {
-    tester.view
-      ..physicalSize = const Size(800, 600)
-      ..devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final (backend, session) = await connected(tester);
-    for (var i = 1; i <= 8; i++) {
-      backend.notes.add({'kind': 'received', 'from': 2000000 + i, 'to': 1234567, 'group': false, 'text': 'hi $i'});
-    }
-    await tester.pump(tick);
-    await tester.tap(find.byTooltip('Show messages'));
-    await tester.pumpAndSettle(tick);
-    expect(find.byKey(const Key('recent-stations')), findsOneWidget);
-    session.shutDown();
   });
 
   testWidgets('StationField ignores 12-digit numbers without FFI lookup error', (tester) async {

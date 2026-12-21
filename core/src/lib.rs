@@ -4,8 +4,6 @@ pub mod call;
 pub mod client;
 pub mod directory;
 pub mod proto;
-pub mod sds;
-pub mod text;
 pub mod transmit;
 pub mod voice;
 
@@ -13,12 +11,6 @@ pub mod voice;
 pub fn clean(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() || is_direction_override(c) { '\u{FFFD}' } else { c })
-        .collect()
-}
-
-pub(crate) fn clean_multiline(text: &str) -> String {
-    text.chars()
-        .map(|c| if (c.is_control() && c != '\n') || is_direction_override(c) { '\u{FFFD}' } else { c })
         .collect()
 }
 

@@ -16,7 +16,7 @@ use tungstenite::{Error as WsError, HandshakeError, Message as Ws};
 use url::Url;
 
 use crate::proto::{self, CallId, Message};
-use crate::{clean, hex_limit, is_this_computer, sds};
+use crate::{clean, hex_limit, is_this_computer};
 
 const USER_AGENT: &str = concat!("shackline-terminal/", env!("CARGO_PKG_VERSION"));
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -73,7 +73,6 @@ pub struct Stats {
     pub sessions: u32,
     pub messages: u64,
     pub voice_frames: u64,
-    pub texts: u64,
     pub connected: Duration,
     pub longest: Duration,
 }
@@ -296,8 +295,6 @@ mod tests {
 struct Session {
     /// Our own ISSI, to recognise messages about us.
     issi: u32,
-    /// Source and destination announced for text messages, by call identifier.
-    short: HashMap<CallId, (u32, u32)>,
     voice: HashMap<CallId, u64>,
 }
 
@@ -318,7 +315,6 @@ impl Session {
             }
             Message::CallEnd { call, state, cause } => {
                 let frames = self.voice.remove(call).unwrap_or(0);
-                self.short.remove(call);
                 log(format!("{} (cause {cause}, {frames} voice frames, call {})", state_name(*state), short_id(call)));
             }
             Message::CallSetup { call, state, source, destination, number, duplex, .. } => {
@@ -329,13 +325,9 @@ impl Session {
                     short_id(call)
                 ));
             }
-            Message::ShortTransfer { call, source, destination } => {
-                if self.short.len() >= 256 {
-                    self.short.clear();
-                }
-                self.short.insert(*call, (*source, *destination));
-                log(format!("text message announced: {source} to {destination}, call {}", short_id(call)));
-            }
+            // Shackline has no text messaging. Nothing is shown and no receipt is sent,
+            // so that the sender is not told a message arrived.
+            Message::ShortTransfer { .. } | Message::Frame { kind: proto::FRAME_SDS | proto::FRAME_SDS_REPORT, .. } => {}
             Message::CallOther { call, state, payload } => {
                 log(format!("{} (type {state}, call {}) {}", state_name(*state), short_id(call), hex_limit(payload, 128)));
             }
@@ -345,17 +337,6 @@ impl Session {
                     self.voice.clear();
                 }
                 *self.voice.entry(*call).or_insert(0) += 1;
-            }
-            Message::Frame { call, kind: proto::FRAME_SDS, bits, data } => {
-                stats.texts += 1;
-                let (source, destination) = self.short.remove(call).unwrap_or((0, 0));
-                log(format!("TEXT MESSAGE from {source} to {destination}, {bits} bits"));
-                match sds::text(data) {
-                    Some(t) => log(format!("  text: {}", t.replace('\n', " "))),
-                    None => log("  text layout not recognised".into()),
-                }
-                log(format!("  raw:  {}", hex_limit(data, 128)));
-                return Some(proto::sds_report(call, 0));
             }
             Message::Frame { call, kind, bits, data } => {
                 log(format!("frame type {kind}, {bits} bits, call {}: {}", short_id(call), hex_limit(data, 128)));

@@ -90,8 +90,8 @@ def websocket(c, number):
         events.append((number, op, data, time.time() - opened))
         if op == 9 and number != 3:  # connection 3 goes silent: no pongs
             send_frame(c, 10, data)
-        if number == 2 and op == 2 and data[:2] == b"\xf2\x02":
-            time.sleep(0.5)
+        if number == 2 and op == 2 and data[:2] == b"\xf0\x08":
+            time.sleep(1.5)  # time to take in the traffic
             c.shutdown(socket.SHUT_RDWR)  # abrupt loss, no close frame
             return
         if number == 4 and op == 2:
@@ -196,12 +196,11 @@ def main():
     first = binary(2)
     check("registers with its ISSI first", first[0][:6] == bytes([0xF0, 1]) + struct.pack("<I", int(ISSI)) and len(first[0]) == 18)
     check("joins group 91", first[1][:2] == b"\xf0\x08" and first[1][18:] == struct.pack("<I", 91))
-    check("acknowledges the text message", first[2] == bytes([0xF2, 2]) + bytes(range(100, 116)) + b"\x08\x00\x00")
+    check("sends no receipt for a text message", not any(x[:2] == b"\xf2\x02" for x in first))
     check("shows group call and counts voice", "group 91: 7654321 transmitting" in out and "3 voice frames" in out)
     check("warns when our own ID is deregistered", out.count("WARNING: the server deregistered your ID 1234567") == 1)
     check("no warning for another ID", "subscriber message type 0 for 7654321" in out)
-    check("shows the text", "text: Hello from the mock" in out)
-    check("strips terminal control characters", "\x1b" not in out)
+    check("does not show the text", "Hello from the mock" not in out and "TEXT" not in out)
     check("reports unrecognised messages", "unrecognised message: 99 01 02" in out and "unrecognised message: f1" in out)
     check("reconnects after abrupt loss", "connection lost" in out)
     quiet = re.search(r"nothing heard for (\d+) s", out)
