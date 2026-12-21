@@ -32,6 +32,9 @@ TetraX gives no radio signal strength, so the bars measure audio level only.
 A transmission stops by itself after 60 seconds; Settings offers 30 to 180, and
 the talk button counts down.
 
+The window opens where you left it, at the same size. If your screens have
+changed so that it no longer fits, it opens in the usual place.
+
 Settings > Appearance picks a colour theme. As installed it follows the computer's
 light or dark setting.
 

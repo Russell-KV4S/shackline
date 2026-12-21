@@ -27,6 +27,7 @@ From 0.1.1, Shackline says when a newer release is out and installs it when you 
 | TetraX dashboard link in the menu (opens tetra.freestar.network in your browser) | Built |
 | Optional ESSID (two-digit suffix) at login | Reported working by another user |
 | Updates from GitHub releases | Built; tried on one computer |
+| Window opens where it was last, at the same size, on any of several screens | Built; tested on one computer |
 | Mute button for received audio | Built |
 | Volume sliders above the talk button: RX (to 200%) and TX for the microphone (to 300%) | Built; tested on one computer |
 | TX and RX lights under the sliders, each with a level bar (audio level: TetraX gives no radio signal strength) | Built in 0.1.15; **not yet tried on TetraX** |
