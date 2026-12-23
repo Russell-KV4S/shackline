@@ -516,6 +516,7 @@ class _Banner extends StatelessWidget {
         heard.private ? 'To you' : 'Group call',
         who: identity(session.who(heard.source), place: true),
         useMono: label != '${heard.source}',
+        station: label,
       );
     }
     return _frame(context, context.colours.soft, context.colours.side, 'Quiet', 'Listening', session.talkGroup == null ? 'No talkgroup' : 'Talkgroup ${session.talkGroup}', session.scan ? 'Selected to transmit' : 'Scan off');
@@ -536,13 +537,15 @@ class _Banner extends StatelessWidget {
       );
 
   /// [big] is set large in the station face unless it is a word. [who] says who a
-  /// callsign shown there belongs to.
-  Widget _frame(BuildContext context, Color colour, Color wash, String state, String big, String right, String under, {String? who, bool useMono = false}) {
+  /// callsign shown there belongs to. Where [big] is a [station], a callsign in it
+  /// opens the station's QRZ.com page.
+  Widget _frame(BuildContext context, Color colour, Color wash, String state, String big, String right, String under, {String? who, bool useMono = false, String? station}) {
     final number = who != null || useMono || int.tryParse(big) != null || big.startsWith('TG ');
+    final style = number ? mono.copyWith(fontSize: 52, fontWeight: FontWeight.w700) : const TextStyle(fontSize: 28, fontWeight: FontWeight.w600);
     final headline = FittedBox(
       fit: BoxFit.scaleDown,
       alignment: Alignment.centerLeft,
-      child: Text(big, style: number ? mono.copyWith(fontSize: 52, fontWeight: FontWeight.w700) : const TextStyle(fontSize: 28, fontWeight: FontWeight.w600)),
+      child: station == null ? Text(big, style: style) : CallsignText(session, station, text: big, style: style),
     );
     final main = who == null
         ? headline
@@ -618,7 +621,7 @@ class _Banner extends StatelessWidget {
             spacing: 12,
             children: [
               _tag(context, colour, call.duplex ? 'Full duplex' : 'Half duplex'),
-              Expanded(child: Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
+              Expanded(child: CallsignText(session, peer, text: title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700))),
             ],
           ),
           if (person != null) Text(identity(person, place: true)!, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -707,13 +710,16 @@ class _History extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          _text(name, o.mine ? plain.copyWith(color: context.colours.soft) : plain.copyWith(fontWeight: FontWeight.w700)),
+                          // Clicking a callsign looks it up on QRZ.com; the rest of the row picks the station.
+                          o.mine
+                              ? _text(name, plain.copyWith(color: context.colours.soft))
+                              : CallsignText(session, name, style: plain.copyWith(fontWeight: FontWeight.w700), maxLines: 1, overflow: TextOverflow.ellipsis),
                           // Under a callsign, the number it stands for and whose it is.
                           if (!o.mine && person != null)
                             _text(identity(person)!, TextStyle(fontSize: 12, color: context.colours.soft)),
                         ],
                       ),
-                      _text(to, plain),
+                      o.mine && o.private ? CallsignText(session, to, style: plain, maxLines: 1, overflow: TextOverflow.ellipsis) : _text(to, plain),
                       _text(_length(o), plain),
                     ),
                   ),

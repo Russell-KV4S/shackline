@@ -1,6 +1,7 @@
 /// How stations are named, and typing one in.
 library;
 
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,89 @@ import 'theme.dart';
 /// Whose a callsign is: name and number, and with [place] where they are.
 String? identity(Person? p, {bool place = false}) =>
     p == null ? null : [if (p.name.isNotEmpty) p.name, '${p.id}', if (place && p.place.isNotEmpty) p.place].join(' · ');
+
+/// The callsign to look up on QRZ.com for a station as shown, or null if it is
+/// not a callsign (a bare ID, say). Anything after a "-" goes (an SSID), and of a
+/// callsign written with "/", the longest part that is a callsign is kept: N0CALL
+/// of N0CALL/P or EA8/N0CALL.
+String? qrzCallsign(String shown) {
+  final parts = shown.trim().toUpperCase().split('-').first.split('/').where(_looksLikeCallsign);
+  if (parts.isEmpty) return null;
+  return parts.reduce((a, b) => b.length > a.length ? b : a);
+}
+
+bool _looksLikeCallsign(String s) => RegExp(r'^[A-Z0-9]{3,8}$').hasMatch(s) && s.contains(RegExp(r'[A-Z]')) && s.contains(RegExp(r'[0-9]'));
+
+/// Text holding a station as shown ([station]: its callsign, or its ID where the
+/// list does not know it). Where it is a callsign, clicking it opens the
+/// station's page on QRZ.com in the computer's browser; the pointer becomes a
+/// hand and the callsign is underlined while over it. [text] is the whole text,
+/// with [station] in it; it is the station alone if not given.
+class CallsignText extends StatefulWidget {
+  const CallsignText(this.session, this.station, {super.key, String? text, this.style, this.maxLines, this.overflow}) : text = text ?? station;
+
+  final Session session;
+  final String station;
+  final String text;
+  final TextStyle? style;
+  final int? maxLines;
+  final TextOverflow? overflow;
+
+  @override
+  State<CallsignText> createState() => _CallsignTextState();
+}
+
+class _CallsignTextState extends State<CallsignText> {
+  late final _tap = TapGestureRecognizer()..onTap = _open;
+  bool _over = false;
+
+  @override
+  void dispose() {
+    _tap.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open() async {
+    final call = qrzCallsign(widget.station);
+    if (call == null) return;
+    // The browser takes the keyboard, so a held space bar would never be let go.
+    widget.session.release();
+    try {
+      await widget.session.browse(Session.qrzPage(call));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('Could not open your browser: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final call = qrzCallsign(widget.station);
+    final text = widget.text;
+    final at = widget.station.isEmpty ? -1 : text.indexOf(widget.station);
+    if (call == null || at < 0) return Text(text, style: widget.style, maxLines: widget.maxLines, overflow: widget.overflow);
+    final end = at + widget.station.length;
+    return Tooltip(
+      message: 'Look up $call on QRZ.com',
+      child: Text.rich(
+        TextSpan(children: [
+          if (at > 0) TextSpan(text: text.substring(0, at)),
+          TextSpan(
+            text: widget.station,
+            recognizer: _tap,
+            mouseCursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _over = true),
+            onExit: (_) => setState(() => _over = false),
+            style: _over ? const TextStyle(decoration: TextDecoration.underline) : null,
+          ),
+          if (end < text.length) TextSpan(text: text.substring(end)),
+        ]),
+        style: widget.style,
+        maxLines: widget.maxLines,
+        overflow: widget.overflow,
+      ),
+    );
+  }
+}
 
 /// Whether a station is on the network, as the server last said: a filled dot
 /// for on, an empty one for not, and nothing where it is not known.

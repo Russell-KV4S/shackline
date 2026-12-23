@@ -1,5 +1,6 @@
 // The screens against a stand-in for the engine.
 
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import 'package:shackline/radio_page.dart';
 import 'package:shackline/recordings.dart';
 import 'package:shackline/session.dart';
 import 'package:shackline/settings.dart';
+import 'package:shackline/stations.dart';
 
 class FakeBackend implements Backend {
   Json saved = {'id': 0, 'groups': [], 'talk': null, 'remember': false, 'has_password': false};
@@ -1078,6 +1080,77 @@ void main() {
     await tester.tap(find.text('Call'));
     await tester.pump(tick);
     expect(backend.sent.single, {'cmd': 'call', 'id': 3333334, 'duplex': false});
+    session.shutDown();
+  });
+
+  test('finds the callsign to look up on QRZ.com', () {
+    expect(qrzCallsign('m0abc'), 'M0ABC');
+    expect(qrzCallsign(' M0ABC '), 'M0ABC');
+    expect(qrzCallsign('M0ABC/P'), 'M0ABC');
+    expect(qrzCallsign('EA8/M0ABC'), 'M0ABC');
+    expect(qrzCallsign('M0ABC/MM'), 'M0ABC');
+    expect(qrzCallsign('M0ABC-7'), 'M0ABC');
+    expect(qrzCallsign('2222222'), isNull);
+    expect(qrzCallsign('TG 91'), isNull);
+    expect(qrzCallsign('You'), isNull);
+    expect(qrzCallsign(''), isNull);
+    expect(Session.qrzPage('M0ABC'), 'https://www.qrz.com/db/M0ABC');
+  });
+
+  testWidgets('a callsign on the main screen opens its QRZ.com page', (tester) async {
+    final opened = <String>[];
+    var broken = false;
+    final (backend, session) = await connected(tester, listed: people, browse: (url) async {
+      if (broken) throw 'no browser';
+      opened.add(url);
+    });
+    String number() => tester.widget<TextField>(find.byKey(const Key('number'))).controller!.text;
+    // In the receiving banner.
+    backend.heard = {'group': 91, 'source': 2222222, 'private': false};
+    await tester.pump(tick);
+    expect(find.byTooltip('Look up M0ABC on QRZ.com'), findsNWidgets(2));
+    await tester.tap(find.text('M0ABC').first);
+    await tester.pump(tick);
+    expect(opened, ['https://www.qrz.com/db/M0ABC']);
+    // In Last heard: the callsign looks it up, and the rest of the row still picks the station.
+    backend.heard = null;
+    await tester.pump(tick);
+    opened.clear();
+    await tester.tap(find.text('M0ABC'));
+    await tester.pump(tick);
+    expect(opened, ['https://www.qrz.com/db/M0ABC']);
+    expect(number(), '');
+    await tester.tap(find.text('Sam Sample · 2222222'));
+    await tester.pump(tick);
+    expect(number(), '2222222');
+    expect(opened, hasLength(1));
+    // A station the list does not know shows its number, which is not a link.
+    backend.heard = {'group': 91, 'source': 4444444, 'private': false};
+    await tester.pump(tick);
+    expect(find.byTooltip('Look up 4444444 on QRZ.com'), findsNothing);
+    backend.heard = null;
+    await tester.pump(tick);
+    // In the title of a call, only the callsign is the link.
+    backend.incoming();
+    await tester.pump(tick);
+    final title = tester.widget<RichText>(find.descendant(of: find.text('Incoming call from M0ABC'), matching: find.byType(RichText)));
+    final links = <(String?, TapGestureRecognizer)>[];
+    title.text.visitChildren((span) {
+      if (span is TextSpan && span.recognizer is TapGestureRecognizer) links.add((span.text, span.recognizer as TapGestureRecognizer));
+      return true;
+    });
+    expect([for (final l in links) l.$1], ['M0ABC']);
+    opened.clear();
+    links.single.$2.onTap!();
+    await tester.pump(tick);
+    expect(opened, ['https://www.qrz.com/db/M0ABC']);
+    // Looking up sends nothing to the network.
+    expect(backend.commands, isEmpty);
+    // No browser: the reason is shown.
+    broken = true;
+    links.single.$2.onTap!();
+    await tester.pump(tick);
+    expect(find.textContaining('Could not open your browser'), findsOneWidget);
     session.shutDown();
   });
 

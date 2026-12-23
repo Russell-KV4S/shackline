@@ -34,6 +34,10 @@ TetraX gives no radio signal strength, so the bars measure audio level only.
 A transmission stops by itself after 60 seconds; Settings offers 30 to 180, and
 the talk button counts down.
 
+Click a callsign on the main screen (the banner, a call's title or Last heard) to
+open its page on QRZ.com in your browser. Click elsewhere in a Last heard row to
+put the station in the call box.
+
 The window opens where you left it, at the same size. If your screens have
 changed so that it no longer fits, it opens in the usual place.
 

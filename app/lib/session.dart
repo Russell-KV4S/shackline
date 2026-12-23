@@ -401,6 +401,9 @@ class Session extends ChangeNotifier {
   /// FreeSTAR's live dashboard of registered stations on TetraX.
   static const dashboardPage = 'https://tetra.freestar.network';
 
+  /// A station's page on QRZ.com, by callsign.
+  static String qrzPage(String call) => 'https://www.qrz.com/db/${Uri.encodeComponent(call)}';
+
   static const _every = Duration(milliseconds: 100);
   static const _listEvery = Duration(milliseconds: 500);
   static const _voiceEvery = Duration(milliseconds: 300);
